@@ -16,8 +16,6 @@
 
 # [RUNTIME] 提取并重定位到最终不可变镜像的系统与桌面软件（加软件请加在此区域）
 ostree
-bootc
-bootupd
 composefs
 podman
 crun
@@ -30,8 +28,6 @@ pcmanfm-qt
 lxqt-notificationd
 qterminal
 lxqt-qtplugin
-open-vm-tools
-open-vm-tools-desktop
 iproute
 openssh
 openssh-server
