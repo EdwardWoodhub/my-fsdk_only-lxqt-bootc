@@ -129,13 +129,24 @@ jobs:
           chroot ./rootfs /usr/bin/bootc --version
           chroot ./rootfs /usr/bin/bootupctl --version
           test -x ./rootfs/usr/bin/bootupd
+          VMTOOLSD_BIN=""
           if [ -x ./rootfs/usr/bin/vmtoolsd ]; then
-            chroot ./rootfs /usr/bin/vmtoolsd --version
+            VMTOOLSD_BIN=/usr/bin/vmtoolsd
           elif [ -x ./rootfs/usr/sbin/vmtoolsd ]; then
-            chroot ./rootfs /usr/sbin/vmtoolsd --version
+            VMTOOLSD_BIN=/usr/sbin/vmtoolsd
           else
             echo "ERROR: vmtoolsd not found in /usr/bin or /usr/sbin"
             exit 1
+          fi
+          VM_RC=0
+          VM_OUT=$(chroot ./rootfs "$VMTOOLSD_BIN" --version 2>&1) || VM_RC=$?
+          if [ "$VM_RC" -eq 0 ]; then
+            echo "$VM_OUT"
+          elif [ "$VM_RC" -eq 1 ] && [ -z "$VM_OUT" ]; then
+            echo "[NOTE] $VMTOOLSD_BIN --version exited 1 silently (expected on non-VMware host: VmCheck_IsVirtualWorld)"
+          else
+            echo "ERROR: $VMTOOLSD_BIN --version exited $VM_RC: $VM_OUT"
+            exit "$VM_RC"
           fi
           umount ./rootfs/proc
           trap - EXIT
