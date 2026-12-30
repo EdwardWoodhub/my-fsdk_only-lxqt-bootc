@@ -19,7 +19,6 @@ depends:
   - junctions/freedesktop-sdk.bst:components/fuse3.bst
   - junctions/freedesktop-sdk.bst:components/linux-pam.bst
   - junctions/freedesktop-sdk.bst:components/systemd-libs.bst
-  - junctions/freedesktop-sdk.bst:components/icu.bst
   - junctions/freedesktop-sdk.bst:components/procps.bst
 
 variables:
@@ -32,7 +31,7 @@ variables:
     --disable-docs --disable-tests --disable-multimon --disable-resolutionkms
     --disable-libappmonitor --disable-servicediscovery --disable-salt-minion
     --disable-containerinfo --with-fuse=fuse3 --with-tirpc --with-pam
-    --with-ssl --with-xml2 --with-icu --with-udev-rules-dir=/usr/lib/udev/rules.d
+    --with-ssl --with-xml2 --without-icu --with-udev-rules-dir=/usr/lib/udev/rules.d
 
 public:
   bst:
