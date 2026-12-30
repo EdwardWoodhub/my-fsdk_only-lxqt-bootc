@@ -1,12 +1,6 @@
 name: Track cargo2 refs for Batch 2
 
 on:
-  push:
-    branches: [ feat/batch2-bootc-bootupd-vmtools ]
-    paths:
-      - "elements/deps/bootc.bst"
-      - "elements/deps/bootupd.bst"
-      - ".github/workflows/track-cargo.yml"
   workflow_dispatch:
 
 jobs:

@@ -111,6 +111,35 @@ jobs:
           cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/usr/etc/ld.so.conf.d/00-fsdk.conf
           ldconfig -r ./rootfs
           cp -a ./rootfs/etc/ld.so.cache ./rootfs/usr/etc/ld.so.cache || true
+          # Batch 2 预检：在 Layer 01 Fedora 覆盖前验证原生 FSDK 二进制依赖与版本
+          echo "--- Batch 2 native FSDK check (pre-Fedora overlay) ---"
+          for p_rel in /usr/bin/bootc /usr/bin/system-reinstall-bootc /usr/lib/bootc/initramfs-setup /usr/libexec/bootupd /usr/bin/bootupctl /usr/bin/bootupd /usr/bin/vmtoolsd /usr/sbin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
+            if [ -e "./rootfs${p_rel}" ]; then
+              echo "[FOUND] ${p_rel}"
+              LDD_OUT=$(chroot ./rootfs /usr/bin/ldd "${p_rel}" 2>&1 || true)
+              if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
+                echo "ERROR: unresolved shared libs in ${p_rel}"
+                printf '%s\n' "$LDD_OUT"
+                exit 1
+              fi
+            fi
+          done
+          mount -t proc proc ./rootfs/proc
+          trap 'umount ./rootfs/proc 2>/dev/null || true' EXIT
+          chroot ./rootfs /usr/bin/bootc --version
+          chroot ./rootfs /usr/bin/bootupctl --version
+          test -x ./rootfs/usr/bin/bootupd
+          if [ -x ./rootfs/usr/bin/vmtoolsd ]; then
+            chroot ./rootfs /usr/bin/vmtoolsd --version
+          elif [ -x ./rootfs/usr/sbin/vmtoolsd ]; then
+            chroot ./rootfs /usr/sbin/vmtoolsd --version
+          else
+            echo "ERROR: vmtoolsd not found in /usr/bin or /usr/sbin"
+            exit 1
+          fi
+          umount ./rootfs/proc
+          trap - EXIT
+          ls -d ./rootfs/usr/lib/dracut/modules.d/51bootc ./rootfs/usr/lib/systemd/system/bootloader-update.service 2>/dev/null || true
           python3 ./scripts/pack-layers.py snap /tmp/snaps/s0_fsdk.pkl
           python3 ./scripts/pack-layers.py diff /tmp/snaps/s_empty.pkl /tmp/snaps/s0_fsdk.pkl ./layer0-fsdk.tar
 
