@@ -66,6 +66,10 @@ build-depends:
   - deps/wlroots.bst
   - deps/seatd.bst
   - deps/labwc.bst
+  # Batch 2: 原生 bootc / bootupd / open-vm-tools
+  - deps/bootc.bst
+  - deps/bootupd.bst
+  - deps/open-vm-tools.bst
   - system/rootfs-config.bst
   - system/bootc-kernel-layout.bst
 
