@@ -10,10 +10,10 @@ config:
     echo "ROOT_FILES:" /* /usr/* /usr/bin/*
     /usr/bin/mkdir -p %{install-root}/usr/lib %{install-root}/etc/xdg/labwc
     cat << 'INNER' > %{install-root}/usr/lib/os-release
-    NAME="my-fsdk-lxqt-bootc"
-    ID=my-fsdk-lxqt-bootc
+    NAME="my-fsdk_only-lxqt-bootc"
+    ID=my-fsdk_only-lxqt-bootc
     PRETTY_NAME="Freedesktop SDK LXQt + labwc (bootc)"
-    HOME_URL="https://github.com/EdwardWoodhub/my-fsdk-lxqt-bootc"
+    HOME_URL="https://github.com/EdwardWoodhub/my-fsdk_only-lxqt-bootc"
     INNER
 
     cat << 'INNER' > %{install-root}/etc/xdg/labwc/autostart

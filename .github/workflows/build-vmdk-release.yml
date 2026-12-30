@@ -2,7 +2,7 @@ name: Build VMware VMDK & Publish Release
 
 on:
   workflow_run:
-    workflows: ["Build my-fsdk-lxqt-bootc OCI Image"]
+    workflows: ["Build my-fsdk_only-lxqt-bootc OCI Image"]
     types: [completed]
   workflow_dispatch:
 
@@ -27,14 +27,14 @@ jobs:
 
       - name: Pull target bootc OCI image
         env:
-          IMAGE: ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest
+          IMAGE: ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login -u "${{ github.actor }}" --password-stdin ghcr.io
           sudo podman pull "$IMAGE"
 
       - name: Build UEFI bootc VMDK for VMware
         env:
-          IMAGE: ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest
+          IMAGE: ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest
         run: |
           sudo mkdir -p /mnt/out
           RAW_IMG="/mnt/fsdk-lxqt.raw"
@@ -108,7 +108,7 @@ jobs:
         run: |
           TARGET_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
           SHORT_SHA="${TARGET_SHA::7}"
-          IMG_TAG=$(skopeo list-tags "docker://ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc" 2>/dev/null | python3 -c "import sys, json; tags=[t for t in json.load(sys.stdin).get('Tags', []) if t.endswith('-${SHORT_SHA}')]; print(sorted(tags)[-1] if tags else '')" || true)
+          IMG_TAG=$(skopeo list-tags "docker://ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc" 2>/dev/null | python3 -c "import sys, json; tags=[t for t in json.load(sys.stdin).get('Tags', []) if t.endswith('-${SHORT_SHA}')]; print(sorted(tags)[-1] if tags else '')" || true)
           if [ -n "$IMG_TAG" ]; then
             VERSION_TAG="vmdk-${IMG_TAG}"
           else
@@ -121,4 +121,4 @@ jobs:
             /mnt/out/fsdk-lxqt-bootc.vmdk \
             /mnt/out/fsdk-lxqt-bootc.vmdk.sha256 \
             --title "Freedesktop SDK + LXQt + labwc (${VERSION_TAG})" \
-            --notes "Immutable VMware VMDK snapshot (\`${VERSION_TAG}\`) built from \`ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest\`. Configure VM firmware as **UEFI** (Secure Boot disabled) and enable **Accelerate 3D graphics**."
+            --notes "Immutable VMware VMDK snapshot (\`${VERSION_TAG}\`) built from \`ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest\`. Configure VM firmware as **UEFI** (Secure Boot disabled) and enable **Accelerate 3D graphics**."

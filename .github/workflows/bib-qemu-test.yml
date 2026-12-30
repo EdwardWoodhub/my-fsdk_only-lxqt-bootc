@@ -2,7 +2,7 @@ name: Test bootc Disk Install & QEMU Boot
 
 on:
   workflow_run:
-    workflows: ["Build my-fsdk-lxqt-bootc OCI Image"]
+    workflows: ["Build my-fsdk_only-lxqt-bootc OCI Image"]
     types: [completed]
   workflow_dispatch:
 
@@ -27,14 +27,14 @@ jobs:
 
       - name: Pull target bootc OCI image
         env:
-          IMAGE: ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest
+          IMAGE: ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login -u "${{ github.actor }}" --password-stdin ghcr.io
           sudo podman pull "$IMAGE"
 
       - name: Install bootc image to raw disk and convert to QCOW2
         env:
-          IMAGE: ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest
+          IMAGE: ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest
         run: |
           mkdir -p output/qcow2
           RAW_IMG="/mnt/disk.raw"

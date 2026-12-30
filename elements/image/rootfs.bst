@@ -1,25 +1,79 @@
 kind: compose
 
 build-depends:
-- junctions/freedesktop-sdk.bst:public-stacks/runtime-minimal.bst
-- junctions/freedesktop-sdk.bst:components/linux.bst
-- junctions/freedesktop-sdk.bst:components/systemd.bst
-- junctions/freedesktop-sdk.bst:components/dbus.bst
-- junctions/freedesktop-sdk.bst:components/networkmanager.bst
-- junctions/freedesktop-sdk.bst:components/pipewire.bst
-- junctions/freedesktop-sdk.bst:components/flatpak.bst
-- junctions/freedesktop-sdk.bst:components/xwayland.bst
-- deps/wlroots.bst
-- deps/seatd.bst
-- deps/labwc.bst
-- system/rootfs-config.bst
-- system/bootc-kernel-layout.bst
+  - junctions/freedesktop-sdk.bst:public-stacks/runtime-minimal.bst
+  - junctions/freedesktop-sdk.bst:components/linux.bst
+  - junctions/freedesktop-sdk.bst:components/systemd.bst
+  - junctions/freedesktop-sdk.bst:components/dbus.bst
+  - junctions/freedesktop-sdk.bst:components/networkmanager.bst
+  - junctions/freedesktop-sdk.bst:components/pipewire.bst
+  - junctions/freedesktop-sdk.bst:components/flatpak.bst
+  - junctions/freedesktop-sdk.bst:components/xwayland.bst
+  # Mesa 运行时扩展（安装前缀 /usr/lib/x86_64-linux-gnu/GL/default）
+  - junctions/freedesktop-sdk.bst:extensions/mesa/mesa.bst
+  # 核心系统 / OSTree / initramfs / 容器运行时栈
+  - junctions/freedesktop-sdk.bst:components/ostree.bst
+  - junctions/freedesktop-sdk.bst:components/composefs.bst
+  - junctions/freedesktop-sdk.bst:components/podman.bst
+  - junctions/freedesktop-sdk.bst:components/crun.bst
+  - junctions/freedesktop-sdk.bst:components/conmon.bst
+  - junctions/freedesktop-sdk.bst:components/skopeo.bst
+  - junctions/freedesktop-sdk.bst:components/netavark.bst
+  - junctions/freedesktop-sdk.bst:components/aardvark-dns.bst
+  - junctions/freedesktop-sdk.bst:components/dracut.bst
+  - junctions/freedesktop-sdk.bst:components/kmod.bst
+  - junctions/freedesktop-sdk.bst:components/ca-certificates.bst
+  - junctions/freedesktop-sdk.bst:components/openssh.bst
+  # 字体、图标与桌面数据库工具
+  - junctions/freedesktop-sdk.bst:components/desktop-file-utils.bst
+  - junctions/freedesktop-sdk.bst:components/fontconfig.bst
+  - junctions/freedesktop-sdk.bst:components/shared-mime-info.bst
+  - junctions/freedesktop-sdk.bst:components/hicolor-icon-theme.bst
+  - junctions/freedesktop-sdk.bst:components/dejavu-fonts.bst
+  - junctions/freedesktop-sdk.bst:components/liberation-fonts.bst
+  # 基础 CLI 与磁盘/网络工具
+  - junctions/freedesktop-sdk.bst:components/iproute2.bst
+  - junctions/freedesktop-sdk.bst:components/iputils.bst
+  - junctions/freedesktop-sdk.bst:components/procps.bst
+  - junctions/freedesktop-sdk.bst:components/which.bst
+  - junctions/freedesktop-sdk.bst:components/less.bst
+  - junctions/freedesktop-sdk.bst:components/strace.bst
+  - junctions/freedesktop-sdk.bst:components/sed.bst
+  - junctions/freedesktop-sdk.bst:components/gawk.bst
+  - junctions/freedesktop-sdk.bst:components/diffutils.bst
+  - junctions/freedesktop-sdk.bst:components/findutils.bst
+  - junctions/freedesktop-sdk.bst:components/grep.bst
+  - junctions/freedesktop-sdk.bst:components/tar.bst
+  - junctions/freedesktop-sdk.bst:components/cpio.bst
+  - junctions/freedesktop-sdk.bst:components/gzip.bst
+  - junctions/freedesktop-sdk.bst:components/xz.bst
+  - junctions/freedesktop-sdk.bst:components/zstd.bst
+  - junctions/freedesktop-sdk.bst:components/unzip.bst
+  - junctions/freedesktop-sdk.bst:components/file.bst
+  - junctions/freedesktop-sdk.bst:components/nano.bst
+  - junctions/freedesktop-sdk.bst:components/jq.bst
+  - junctions/freedesktop-sdk.bst:components/rsync.bst
+  - junctions/freedesktop-sdk.bst:components/curl.bst
+  - junctions/freedesktop-sdk.bst:components/wget2.bst
+  - junctions/freedesktop-sdk.bst:components/e2fsprogs.bst
+  - junctions/freedesktop-sdk.bst:components/dosfstools.bst
+  - junctions/freedesktop-sdk.bst:components/parted.bst
+  - junctions/freedesktop-sdk.bst:components/pciutils.bst
+  - junctions/freedesktop-sdk.bst:components/usbutils.bst
+  - junctions/freedesktop-sdk.bst:components/git.bst
+  - junctions/freedesktop-sdk.bst:components/patch.bst
+  # 合成器与系统配置
+  - deps/wlroots.bst
+  - deps/seatd.bst
+  - deps/labwc.bst
+  - system/rootfs-config.bst
+  - system/bootc-kernel-layout.bst
 
 config:
   include:
-  - runtime
-  - orphans
+    - runtime
+    - orphans
   exclude:
-  - devel
-  - debug
+    - devel
+    - debug
   include-orphans: True
