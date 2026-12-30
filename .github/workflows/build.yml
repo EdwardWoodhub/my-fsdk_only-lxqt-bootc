@@ -23,6 +23,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -35,8 +36,21 @@ jobs:
           ln -sf /usr/bin/buildbox-run-bubblewrap /usr/bin/buildbox-run
           python3 -m pip install --prefix=/usr --break-system-packages \
             buildstream-plugins-community packaging pyroaring tomlkit requests ruamel.yaml
+          command -v zstd >/dev/null 2>&1 || dnf install -y --setopt=install_weak_deps=False zstd
 
-      - name: Build base rootfs & generate 3 layered tarballs
+      - name: Restore BuildStream cache
+        id: bst-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .bst-cache/buildstream/artifacts
+            .bst-cache/buildstream/cas
+            .bst-cache/buildstream/sources
+          key: bst-f44-x64-${{ hashFiles('project.conf', 'elements/**') }}
+          restore-keys: |
+            bst-f44-x64-
+
+      - name: Build & checkout base rootfs (BuildStream)
         env:
           XDG_CACHE_HOME: ${{ github.workspace }}/.bst-cache
         run: |
@@ -46,7 +60,114 @@ jobs:
           # === [Layer 00] 构建 Freedesktop SDK 核心底座、内核 initramfs 与静态 init 跳板 ===
           bst --fetchers 8 build image/rootfs.bst
           rm -rf ./rootfs && bst artifact checkout image/rootfs.bst --directory ./rootfs
-          rm -rf "$XDG_CACHE_HOME"
+          pkill -x buildbox-casd 2>/dev/null || true
+          sleep 1
+          echo "=== BuildStream cache layout & disk usage ==="
+          ls -la .bst-cache/buildstream || true
+          du -sh .bst-cache/buildstream/* 2>/dev/null || true
+          df -h /
+
+      - name: Check BuildStream cache size gate
+        id: bst-size
+        if: steps.bst-restore.outputs.cache-hit != 'true'
+        run: |
+          rm -rf .bst-cache/buildstream/logs .bst-cache/buildstream/tmp .bst-cache/buildstream/build
+          EXISTING=()
+          for d in .bst-cache/buildstream/artifacts .bst-cache/buildstream/cas .bst-cache/buildstream/sources; do
+            [ -d "$d" ] && EXISTING+=("$d")
+          done
+          TOTAL_MB=0
+          if [ "${#EXISTING[@]}" -gt 0 ]; then
+            TOTAL_MB=$(du -sm "${EXISTING[@]}" | awk '{s+=$1} END {print s+0}')
+          fi
+          FREE_MB=$(df -Pm / | awk 'NR==2 {print $4}')
+          echo "uncompressed_mb=${TOTAL_MB} free_mb=${FREE_MB}"
+          # 未压缩上限先设 8192 MB，且至少保留 2048 MB 供 tar.zst 临时打包；首跑后按实际压缩体积调整
+          if [ "$TOTAL_MB" -gt 0 ] && [ "$TOTAL_MB" -le 8192 ] && [ "$FREE_MB" -ge 2048 ]; then
+            echo "allow_save=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "allow_save=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skip saving BuildStream cache (uncompressed=${TOTAL_MB}MB, free=${FREE_MB}MB)"
+          fi
+
+      - name: Save BuildStream cache
+        id: bst-save
+        if: steps.bst-restore.outputs.cache-hit != 'true' && steps.bst-size.outputs.allow_save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .bst-cache/buildstream/artifacts
+            .bst-cache/buildstream/cas
+            .bst-cache/buildstream/sources
+          key: ${{ steps.bst-restore.outputs.cache-primary-key }}
+
+      - name: Prune older BuildStream caches (stay under 10GB quota)
+        if: steps.bst-save.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SAVED_KEY: ${{ steps.bst-restore.outputs.cache-primary-key }}
+        run: |
+          python3 - << 'PY'
+          import json, os, urllib.error, urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          cur_ref = os.environ.get("GITHUB_REF", "")
+          saved_key = os.environ.get("SAVED_KEY", "")
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          try:
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/actions/caches?per_page=100",
+                  headers=headers,
+              )
+              with urllib.request.urlopen(req) as resp:
+                  caches = json.load(resp).get("actions_caches", [])
+
+              bst = [c for c in caches if c.get("key", "").startswith("bst-f44-x64-")]
+              bst.sort(key=lambda c: c.get("created_at", ""), reverse=True)
+
+              keep_ids = set()
+              for target_ref in ("refs/heads/main", cur_ref):
+                  if not target_ref:
+                      continue
+                  for c in bst:
+                      if c.get("ref") == target_ref:
+                          keep_ids.add(c["id"])
+                          break
+              for c in bst:
+                  if saved_key and c.get("key") == saved_key:
+                      keep_ids.add(c["id"])
+
+              reclaimed = 0
+              for c in bst:
+                  if c["id"] not in keep_ids:
+                      print(f"Deleting old cache id={c['id']} ref={c.get('ref')} key={c['key']} size={c.get('size_in_bytes', 0)}B")
+                      dreq = urllib.request.Request(
+                          f"https://api.github.com/repos/{repo}/actions/caches/{c['id']}",
+                          headers=headers,
+                          method="DELETE",
+                      )
+                      with urllib.request.urlopen(dreq):
+                          reclaimed += c.get("size_in_bytes", 0)
+
+              total_now = sum(c.get("size_in_bytes", 0) for c in caches) - reclaimed
+              print(f"Kept {len(keep_ids)} bst caches; estimated repo cache usage: {total_now / (1024**3):.2f} GB / 10 GB")
+          except urllib.error.HTTPError as e:
+              print(f"::warning::Cache prune skipped (HTTP {e.code}): {e.read().decode(errors='ignore')}")
+          PY
+
+      - name: Free .bst-cache disk space before Fedora-RT & buildah
+        run: |
+          rm -rf "${{ github.workspace }}/.bst-cache"
+          df -h /
+
+      - name: Generate initramfs, Fedora-RT overlay & 3 layered tarballs
+        run: |
 
           KVER=$(ls ./rootfs/usr/lib/modules | head -n 1)
           mkdir -p "./rootfs/usr/lib/modules/${KVER}" ./rootfs/usr/lib/ostree
