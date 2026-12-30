@@ -1,1 +1,1 @@
-# my-fsdk-lxqt-bootc
+# my-fsdk_only-lxqt-bootc

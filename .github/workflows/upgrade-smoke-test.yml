@@ -2,7 +2,7 @@ name: Smoke Test bootc Upgrade & Data Persistence
 
 on:
   workflow_run:
-    workflows: ["Build my-fsdk-lxqt-bootc OCI Image"]
+    workflows: ["Build my-fsdk_only-lxqt-bootc OCI Image"]
     types: [completed]
   workflow_dispatch:
 
@@ -27,7 +27,7 @@ jobs:
 
       - name: Prepare simulated old baseline & target latest images
         env:
-          UPSTREAM_IMAGE: ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest
+          UPSTREAM_IMAGE: ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login -u "${{ github.actor }}" --password-stdin ghcr.io
           sudo podman pull "$UPSTREAM_IMAGE"
@@ -35,18 +35,18 @@ jobs:
           # 基于最新镜像派生一个带旧版本标记的基准镜像（模拟历史版本）
           mkdir -p /tmp/old-img
           cat << 'DOCKERFILE' > /tmp/old-img/Containerfile
-          FROM ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest
+          FROM ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest
           RUN printf 'BASELINE_VERSION=v0.9.0-old\n' > /usr/lib/fsdk-baseline-marker && \
               sed -i 's/PRETTY_NAME="\(.*\)"/PRETTY_NAME="\1 (Old Baseline v0.9.0)"/' /usr/lib/os-release || true
           DOCKERFILE
-          sudo podman build -t localhost/my-fsdk-lxqt-bootc:old -f /tmp/old-img/Containerfile /tmp/old-img
+          sudo podman build -t localhost/my-fsdk_only-lxqt-bootc:old -f /tmp/old-img/Containerfile /tmp/old-img
 
           # 启动本地 OCI Registry，并将真正的新版本推送上去供虚拟机内 bootc upgrade 拉取
           # QEMU user-mode 网络中宿主机固定映射为 10.0.2.2
           sudo podman run -d --name local-registry -p 5000:5000 docker.io/library/registry:2
           sleep 2
-          sudo podman tag "$UPSTREAM_IMAGE" localhost:5000/my-fsdk-lxqt-bootc:latest
-          sudo podman push --tls-verify=false localhost:5000/my-fsdk-lxqt-bootc:latest
+          sudo podman tag "$UPSTREAM_IMAGE" localhost:5000/my-fsdk_only-lxqt-bootc:latest
+          sudo podman push --tls-verify=false localhost:5000/my-fsdk_only-lxqt-bootc:latest
 
       - name: Install old baseline image to raw disk and convert to QCOW2
         run: |
@@ -76,10 +76,10 @@ jobs:
             -v /var/lib/containers:/var/lib/containers \
             -v /dev:/dev \
             -v /mnt/target:/target \
-            localhost/my-fsdk-lxqt-bootc:old \
+            localhost/my-fsdk_only-lxqt-bootc:old \
             bootc install to-filesystem \
-            --source-imgref "containers-storage:localhost/my-fsdk-lxqt-bootc:old" \
-            --target-imgref "10.0.2.2:5000/my-fsdk-lxqt-bootc:latest" \
+            --source-imgref "containers-storage:localhost/my-fsdk_only-lxqt-bootc:old" \
+            --target-imgref "10.0.2.2:5000/my-fsdk_only-lxqt-bootc:latest" \
             --generic-image \
             --bootloader none \
             --karg "console=ttyS0,115200" \
@@ -97,7 +97,7 @@ jobs:
 
           # 安装 systemd-boot 引导载荷与 BLS 启动项
           sudo mkdir -p /mnt/target/boot/efi/EFI/BOOT /mnt/target/boot/efi/EFI/systemd /mnt/target/boot/efi/loader
-          MNT_CTR=$(sudo podman create localhost/my-fsdk-lxqt-bootc:old)
+          MNT_CTR=$(sudo podman create localhost/my-fsdk_only-lxqt-bootc:old)
           sudo podman cp "$MNT_CTR:/usr/lib/bootupd/updates/EFI/BOOT/BOOTX64.EFI" /mnt/target/boot/efi/EFI/BOOT/BOOTX64.EFI
           sudo podman cp "$MNT_CTR:/usr/lib/bootupd/updates/EFI/BOOT/BOOTX64.EFI" /mnt/target/boot/efi/EFI/systemd/systemd-bootx64.efi
           sudo podman rm "$MNT_CTR"

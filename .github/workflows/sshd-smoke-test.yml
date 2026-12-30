@@ -2,7 +2,7 @@ name: Smoke Test SSHD Service & Connectivity
 
 on:
   workflow_run:
-    workflows: ["Build my-fsdk-lxqt-bootc OCI Image"]
+    workflows: ["Build my-fsdk_only-lxqt-bootc OCI Image"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -14,11 +14,11 @@ jobs:
 
     steps:
       - name: Pull built OCI image
-        run: podman pull ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest
+        run: podman pull ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest
 
       - name: Verify sshd binaries, systemd units, config, and live handshake
         run: |
-          podman run --rm --cgroups=disabled --entrypoint /bin/bash ghcr.io/edwardwoodhub/my-fsdk-lxqt-bootc:latest -ec '
+          podman run --rm --cgroups=disabled --entrypoint /bin/bash ghcr.io/edwardwoodhub/my-fsdk_only-lxqt-bootc:latest -ec '
             set -x
 
             # 1. 验证核心二进制与 dynamic linker 完整

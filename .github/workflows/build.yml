@@ -1,4 +1,4 @@
-name: Build my-fsdk-lxqt-bootc OCI Image
+name: Build my-fsdk_only-lxqt-bootc OCI Image
 
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
           python3 -m pip install --prefix=/usr --break-system-packages \
             buildstream-plugins-community packaging pyroaring tomlkit requests ruamel.yaml
 
-      - name: Build base rootfs & generate 4 layered tarballs
+      - name: Build base rootfs & generate 3 layered tarballs
         env:
           XDG_CACHE_HOME: ${{ github.workspace }}/.bst-cache
         run: |
@@ -157,44 +157,7 @@ jobs:
           python3 ./scripts/pack-layers.py snap /tmp/snaps/s1_fedora.pkl
           python3 ./scripts/pack-layers.py diff /tmp/snaps/s0_fsdk.pkl /tmp/snaps/s1_fedora.pkl ./layer1-fedora-rt.tar
 
-          # === [Layer 02] 编译并安装 wlroots 0.18 + libsfdo + labwc ===
-          REPO_DIR="$(pwd)"
-          export PKG_CONFIG_PATH="/tmp/pkg-out/usr/lib/pkgconfig:/usr/lib64/pkgconfig:/usr/share/pkgconfig"
-          mkdir -p /tmp/src-build && cd /tmp/src-build
-
-          git clone --depth 1 --branch 0.18.2 https://gitlab.freedesktop.org/wlroots/wlroots.git
-          meson setup wlroots/build wlroots --prefix=/usr --libdir=/usr/lib -Dexamples=false -Dwerror=false -Dxwayland=enabled -Dbackends=drm,libinput
-          ninja -C wlroots/build
-          DESTDIR=/tmp/pkg-out ninja -C wlroots/build install
-          ninja -C wlroots/build install
-
-          git clone --depth 1 --branch v0.1.3 https://gitlab.freedesktop.org/vyivel/libsfdo.git
-          meson setup libsfdo/build libsfdo --prefix=/usr --libdir=/usr/lib
-          ninja -C libsfdo/build
-          DESTDIR=/tmp/pkg-out ninja -C libsfdo/build install
-          ninja -C libsfdo/build install
-
-          git clone --depth 1 --branch 0.8.3 https://github.com/labwc/labwc.git
-          meson setup labwc/build labwc --prefix=/usr --libdir=/usr/lib -Dxwayland=enabled
-          ninja -C labwc/build
-          DESTDIR=/tmp/pkg-out ninja -C labwc/build install
-
-          cp -a /tmp/pkg-out/usr/* "${REPO_DIR}/rootfs/usr/"
-          cd "${REPO_DIR}"
-          for _ in 1 2 3 4; do
-            ldconfig -r ./rootfs
-            MISSING=$(chroot ./rootfs /usr/bin/ldd /usr/bin/labwc 2>/dev/null | awk '/=> not found/ {print $1}' | sort -u)
-            [ -z "$MISSING" ] && break
-            for lib in $MISSING; do
-              base="${lib%%.so*}.so"
-              cp -a /usr/lib64/${base}* ./rootfs/usr/lib/ 2>/dev/null || true
-            done
-          done
-          ldconfig -r ./rootfs
-          python3 ./scripts/pack-layers.py snap /tmp/snaps/s2_labwc.pkl
-          python3 ./scripts/pack-layers.py diff /tmp/snaps/s1_fedora.pkl /tmp/snaps/s2_labwc.pkl ./layer2-labwc.tar
-
-          # === [Layer 03] 合入 overlay/ 配置、用户/PAM 与 systemd 服务单元 ===
+          # === [Layer 02] 合入 overlay/ 配置、用户/PAM 与 systemd 服务单元 ===
           cp -a ./overlay/. ./rootfs/
           ln -sf ../usr/lib/os-release ./rootfs/etc/os-release
 
@@ -268,7 +231,14 @@ jobs:
           cp -af ./rootfs/etc/. ./rootfs/usr/etc/
 
           # 构建期完整性校验
-          chroot ./rootfs /usr/bin/ldd /usr/bin/labwc | grep -q "not found" && exit 1 || true
+          echo "--- Check labwc shared libraries ---"
+          chroot ./rootfs /usr/bin/ldd /usr/bin/labwc
+          if chroot ./rootfs /usr/bin/ldd /usr/bin/labwc | grep -q "not found"; then
+            echo "ERROR: labwc has unresolved shared libraries"
+            exit 1
+          fi
+          echo "--- Inspect Mesa GL/default layout ---"
+          find ./rootfs/usr/lib/x86_64-linux-gnu/GL/default -maxdepth 4 2>/dev/null || echo "GL/default not found"
           for b in /usr/bin/bootc /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo /usr/bin/bootupctl /usr/lib/ostree/ostree-remount /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
             chroot ./rootfs /opt/fedora-rt/lib64/ld-linux-x86-64.so.2 --list "$b" | grep -q "not found" && exit 1
           done
@@ -283,10 +253,10 @@ jobs:
 
           python3 ./scripts/pack-layers.py snap /tmp/snaps/s3_overlay.pkl
 
-          # 导出 4 个增量层 tarball
-          python3 ./scripts/pack-layers.py diff /tmp/snaps/s2_labwc.pkl /tmp/snaps/s3_overlay.pkl ./layer3-overlay.tar
+          # 导出第 3 个增量层 tarball（移除原 Layer 02 后直接相对 s1_fedora 做 diff）
+          python3 ./scripts/pack-layers.py diff /tmp/snaps/s1_fedora.pkl /tmp/snaps/s3_overlay.pkl ./layer2-overlay.tar
 
-      - name: Commit 4-layer bootc OCI image & Push to GHCR
+      - name: Commit 3-layer bootc OCI image & Push to GHCR
         env:
           STORAGE_DRIVER: vfs
         run: |
@@ -306,11 +276,7 @@ jobs:
           IMG_1=$(buildah commit "$CTR")
 
           CTR=$(buildah from "$IMG_1")
-          buildah add "$CTR" ./layer2-labwc.tar /
-          IMG_2=$(buildah commit "$CTR")
-
-          CTR=$(buildah from "$IMG_2")
-          buildah add "$CTR" ./layer3-overlay.tar /
+          buildah add "$CTR" ./layer2-overlay.tar /
           buildah config \
             --label containers.bootc=1 \
             --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
