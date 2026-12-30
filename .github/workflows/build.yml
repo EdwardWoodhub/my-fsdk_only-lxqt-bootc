@@ -224,6 +224,28 @@ jobs:
           mkdir -p ./rootfs/etc/systemd/system/getty.target.wants
           ln -sf /usr/lib/systemd/system/getty@.service ./rootfs/etc/systemd/system/getty.target.wants/getty@tty1.service
 
+          # 接入 Freedesktop SDK Mesa 扩展的 EGL 与 Vulkan 清单（确保系统 libglvnd / Vulkan Loader 可发现）
+          GL_DEF=/usr/lib/x86_64-linux-gnu/GL/default
+          if [ -d "./rootfs${GL_DEF}" ]; then
+            mkdir -p ./rootfs/usr/share/glvnd/egl_vendor.d \
+                     ./rootfs/usr/share/vulkan/icd.d \
+                     ./rootfs/usr/share/vulkan/implicit_layer.d \
+                     ./rootfs/usr/share/vulkan/explicit_layer.d
+            for f in "./rootfs${GL_DEF}/share/glvnd/egl_vendor.d"/*.json; do
+              [ -e "$f" ] && ln -sf "${GL_DEF}/share/glvnd/egl_vendor.d/$(basename "$f")" "./rootfs/usr/share/glvnd/egl_vendor.d/"
+            done
+            for f in "./rootfs${GL_DEF}/lib/vulkan/icd.d"/*.json; do
+              [ -e "$f" ] && ln -sf "${GL_DEF}/lib/vulkan/icd.d/$(basename "$f")" "./rootfs/usr/share/vulkan/icd.d/"
+            done
+            for d in implicit_layer.d explicit_layer.d; do
+              for f in "./rootfs${GL_DEF}/share/vulkan/${d}"/*.json; do
+                [ -e "$f" ] && ln -sf "${GL_DEF}/share/vulkan/${d}/$(basename "$f")" "./rootfs/usr/share/vulkan/${d}/"
+              done
+            done
+            echo "--- Sample Mesa JSON ---"
+            cat "./rootfs${GL_DEF}/share/glvnd/egl_vendor.d/50_mesa.json" 2>/dev/null || true
+            cat "./rootfs${GL_DEF}/lib/vulkan/icd.d/lvp_icd.x86_64.json" 2>/dev/null || true
+          fi
           mkdir -p ./rootfs/usr/etc/pam.d ./rootfs/usr/etc/systemd/system
           ldconfig -r ./rootfs
           mkdir -p ./rootfs/var/cache/fontconfig
