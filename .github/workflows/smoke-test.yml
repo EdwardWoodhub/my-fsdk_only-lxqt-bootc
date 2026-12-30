@@ -1,0 +1,74 @@
+name: Smoke Test OCI Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'OCI image tag to test'
+        required: false
+        default: 'latest'
+  workflow_run:
+    workflows: ["Build my-fsdk-lxqt-bootc OCI Image"]
+    types:
+      - completed
+
+jobs:
+  smoke-test:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+
+    steps:
+      - name: Login to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Run static container smoke test
+        run: |
+          TAG="${{ inputs.image_tag || 'latest' }}"
+          IMAGE_REF=$(echo "ghcr.io/${{ github.repository }}:${TAG}" | tr '[:upper:]' '[:lower:]')
+          echo "Testing image: ${IMAGE_REF}"
+          docker pull "${IMAGE_REF}"
+
+          docker run --rm --entrypoint /bin/sh "${IMAGE_REF}" -c '
+            export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            FAIL=0
+
+            echo "=== 1. Systemd Check ==="
+            /usr/lib/systemd/systemd --version | head -n 2 || FAIL=1
+
+            echo "=== 2. labwc Binary & Shared Libs Check ==="
+            LABWC_BIN=$(command -v labwc 2>/dev/null || true)
+            if [ -z "$LABWC_BIN" ]; then
+              echo "ERROR: labwc not found in PATH ($PATH)"
+              echo "Searching filesystem for labwc / wlroots:"
+              find /usr -maxdepth 4 \( -name "*labwc*" -o -name "*wlroots*" \) 2>/dev/null || true
+              FAIL=1
+            else
+              echo "Found labwc: $LABWC_BIN"
+              if ldd "$LABWC_BIN" | grep -q "not found"; then
+                echo "ERROR: Missing shared libraries for labwc:"
+                ldd "$LABWC_BIN" | grep "not found"
+                FAIL=1
+              else
+                echo "labwc shared libraries: OK"
+              fi
+            fi
+
+            echo "=== 3. Kernel & Modules Layout (Diagnostic) ==="
+            ls -la /boot 2>/dev/null || echo "/boot not found"
+            ls -la /usr/lib/modules 2>/dev/null || echo "/usr/lib/modules not found"
+            find /usr/lib/modules /boot -maxdepth 3 \( -name "vmlinuz*" -o -name "initramfs*" -o -name "initrd*" \) 2>/dev/null || true
+
+            echo "=== 4. Bootc / OSTree / Composefs Presence (Diagnostic) ==="
+            for bin in bootc ostree composefs-info bootctl; do
+              if command -v "$bin" >/dev/null 2>&1; then
+                echo "[OK] $bin -> $(command -v "$bin")"
+              else
+                echo "[MISSING] $bin"
+              fi
+            done
+
+            exit $FAIL
+          '

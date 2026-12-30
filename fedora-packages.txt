@@ -1,0 +1,91 @@
+# ==============================================================================
+# Fedora 软件包声明清单 (加软件只需追加包名，由 scripts/import-fedora-rt.py 自动处理)
+# ==============================================================================
+
+# [BUILD_ONLY] 仅构建期需要的工具与开发库（不打包进最终镜像）
+@build: buildstream buildstream-plugins buildbox buildbox-casd buildbox-fuse
+@build: buildbox-run-bubblewrap bubblewrap fuse3 git
+@build: meson ninja-build gcc gcc-c++ pkgconf-pkg-config cmake
+@build: wayland-devel wayland-protocols-devel libdrm-devel mesa-libgbm-devel
+@build: mesa-libEGL-devel mesa-libGLES-devel libinput-devel libxkbcommon-devel
+@build: pixman-devel systemd-devel glib2-devel hwdata-devel
+@build: libxcb-devel xcb-util-wm-devel xcb-util-renderutil-devel xcb-util-errors-devel
+@build: xorg-x11-server-Xwayland-devel libseat-devel libdisplay-info-devel libliftoff-devel
+@build: libxml2-devel pango-devel cairo-devel
+@build: python3-pip python3-dulwich buildah skopeo ca-certificates patchelf dracut kmod glibc-static openssh openssh-server openssh-clients
+
+# [RUNTIME] 提取并重定位到最终不可变镜像的系统与桌面软件（加软件请加在此区域）
+ostree
+bootc
+bootupd
+composefs
+podman
+crun
+conmon
+skopeo
+netavark
+aardvark-dns
+lxqt-panel
+pcmanfm-qt
+lxqt-notificationd
+qterminal
+lxqt-qtplugin
+open-vm-tools
+open-vm-tools-desktop
+iproute
+openssh
+openssh-server
+openssh-clients
+which
+lxqt-session
+procps-ng
+iputils
+less
+strace
+findutils
+grep
+tar
+fontconfig
+dejavu-sans-fonts
+liberation-sans-fonts
+google-noto-sans-cjk-sc-fonts
+adwaita-icon-theme
+lxqt-themes
+hicolor-icon-theme
+dejavu-sans-mono-fonts
+shared-mime-info
+lximage-qt
+wlr-randr
+papirus-icon-theme
+fastfetch
+
+# 常用 CLI 工具（文本/编辑/文件/网络/系统/磁盘）
+sed
+gawk
+diffutils
+nano
+micro
+jq
+file
+tree
+rsync
+gzip
+xz
+zstd
+unzip
+curl
+wget
+bind-utils
+psmisc
+htop
+lsof
+tmux
+e2fsprogs
+dosfstools
+parted
+gdisk
+pciutils
+usbutils
+smartmontools
+git
+patch

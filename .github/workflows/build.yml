@@ -1,0 +1,323 @@
+name: Build my-fsdk-lxqt-bootc OCI Image
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - ".github/workflows/smoke-test.yml"
+      - ".github/workflows/bib-qemu-test.yml"
+      - ".github/workflows/build-vmdk-release.yml"
+      - ".github/workflows/upgrade-smoke-test.yml"
+      - ".github/workflows/sshd-smoke-test.yml"
+      - ".github/workflows/sync-acr.yml"
+      - "**/*.md"
+  workflow_dispatch:
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120  # Job级别的时间限制
+    container:
+      image: fedora:44
+      options: --privileged
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install BuildStream 2 & packages from fedora-packages.txt
+        run: |
+          PKGS=$(grep -vE '^\s*(#|$)' fedora-packages.txt | sed 's/^@build://' | tr '\n' ' ')
+          dnf install -y --setopt=install_weak_deps=False ${PKGS}
+          ln -sf /usr/bin/buildbox-run-bubblewrap /usr/bin/buildbox-run
+          python3 -m pip install --prefix=/usr --break-system-packages \
+            buildstream-plugins-community packaging pyroaring tomlkit requests ruamel.yaml
+
+      - name: Build base rootfs & generate 4 layered tarballs
+        env:
+          XDG_CACHE_HOME: ${{ github.workspace }}/.bst-cache
+        run: |
+          mkdir -p "$XDG_CACHE_HOME" /tmp/snaps
+          python3 ./scripts/pack-layers.py snap /tmp/snaps/s_empty.pkl
+
+          # === [Layer 00] 构建 Freedesktop SDK 核心底座、内核 initramfs 与静态 init 跳板 ===
+          bst --fetchers 8 build image/rootfs.bst
+          rm -rf ./rootfs && bst artifact checkout image/rootfs.bst --directory ./rootfs
+          rm -rf "$XDG_CACHE_HOME"
+
+          KVER=$(ls ./rootfs/usr/lib/modules | head -n 1)
+          mkdir -p "./rootfs/usr/lib/modules/${KVER}" ./rootfs/usr/lib/ostree
+          cp -a ./overlay/usr/lib/ostree/prepare-root.conf ./rootfs/usr/lib/ostree/prepare-root.conf
+          if [ -f ./rootfs/boot/vmlinuz ]; then
+            cp -a ./rootfs/boot/vmlinuz "./rootfs/usr/lib/modules/${KVER}/vmlinuz"
+          elif ls ./rootfs/boot/vmlinuz-* >/dev/null 2>&1; then
+            cp -a ./rootfs/boot/vmlinuz-* "./rootfs/usr/lib/modules/${KVER}/vmlinuz"
+          fi
+          rm -f ./rootfs/boot/vmlinux ./rootfs/boot/vmlinuz ./rootfs/boot/System.map
+
+          depmod -b ./rootfs "${KVER}"
+          mkdir -p /lib/modules
+          ln -sfn "$(pwd)/rootfs/usr/lib/modules/${KVER}" "/lib/modules/${KVER}"
+          printf '#!/bin/sh\n/usr/lib/ostree/ostree-prepare-root /sysroot\n' > /tmp/50-ostree-prepare-root.sh
+          chmod 0755 /tmp/50-ostree-prepare-root.sh
+          dracut --force --no-hostonly --omit "systemd systemd-initrd dracut-systemd" --add "ostree" \
+            --include "/tmp/50-ostree-prepare-root.sh" "/lib/dracut/hooks/pre-pivot/50-ostree-prepare-root.sh" \
+            --add-drivers "overlay virtio_blk virtio_pci virtio_scsi sd_mod ext4" \
+            --include "./rootfs/usr/lib/ostree/prepare-root.conf" "/usr/lib/ostree/prepare-root.conf" \
+            --kver "${KVER}" --kmoddir "./rootfs/usr/lib/modules/${KVER}" \
+            "./rootfs/usr/lib/modules/${KVER}/initramfs.img"
+          rm -f "/lib/modules/${KVER}"
+
+          mkdir -p ./rootfs/usr/bin ./rootfs/lib64
+          rm -f ./rootfs/usr/bin/init ./rootfs/lib64/ld-linux-x86-64.so.2
+          if [ ! -f ./rootfs/usr/lib/systemd/systemd.real ]; then
+            mv ./rootfs/usr/lib/systemd/systemd ./rootfs/usr/lib/systemd/systemd.real
+          fi
+          cat << 'TRAMPOLINE' > /tmp/init_wrapper.c
+          #include <unistd.h>
+          #include <string.h>
+          int main(int argc, char **argv) {
+              const char *real = "/usr/lib/systemd/systemd.real";
+              char *clean_env[] = { "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", NULL };
+              if (argc > 1 && strcmp(argv[1], "--system") != 0 && strcmp(argv[1], "--switched-root") != 0) {
+                  argv[0] = (char *)real;
+                  execve(real, argv, clean_env);
+                  return 1;
+              }
+              char *sys_argv[] = { "/usr/lib/systemd/systemd", "--system", NULL };
+              execve(real, sys_argv, clean_env);
+              return 1;
+          }
+          TRAMPOLINE
+          sed -i 's/^          //' /tmp/init_wrapper.c
+          gcc -static -O2 /tmp/init_wrapper.c -o ./rootfs/usr/lib/systemd/systemd
+          chmod 0755 ./rootfs/usr/lib/systemd/systemd
+          ln -sfn /usr/lib/systemd/systemd ./rootfs/usr/bin/init
+          REAL_LDSO=$(find -L ./rootfs/usr/lib -name 'ld-linux-x86-64.so.2' -type f 2>/dev/null | head -n 1)
+          test -n "$REAL_LDSO"
+          cp -L "$REAL_LDSO" ./rootfs/lib64/ld-linux-x86-64.so.2
+          chmod 0755 ./rootfs/lib64/ld-linux-x86-64.so.2
+
+          for bin in ./rootfs/usr/lib/systemd/systemd.real ./rootfs/usr/lib/systemd/systemd-*; do
+            if [ -f "$bin" ] && [ ! -L "$bin" ] && head -c 4 "$bin" | grep -q $'\x7fELF'; then
+              patchelf --set-rpath "/usr/lib/x86_64-linux-gnu/systemd:/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib" "$bin" || true
+            fi
+          done
+          mkdir -p ./rootfs/etc/ld.so.conf.d ./rootfs/usr/etc/ld.so.conf.d
+          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/etc/ld.so.conf.d/00-fsdk.conf
+          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/usr/etc/ld.so.conf.d/00-fsdk.conf
+          ldconfig -r ./rootfs
+          cp -a ./rootfs/etc/ld.so.cache ./rootfs/usr/etc/ld.so.cache || true
+          python3 ./scripts/pack-layers.py snap /tmp/snaps/s0_fsdk.pkl
+          python3 ./scripts/pack-layers.py diff /tmp/snaps/s_empty.pkl /tmp/snaps/s0_fsdk.pkl ./layer0-fsdk.tar
+
+          # === [Layer 01] 提取 fedora-packages.txt 软件包与 /opt/fedora-rt 隔离运行时 ===
+          cp -a /usr/bin/lsinitrd ./rootfs/usr/bin/lsinitrd
+          for tool in cpio zstd unzstd xz unxz gzip gunzip; do
+            if [ -x "/usr/bin/${tool}" ] && [ ! -e "./rootfs/usr/bin/${tool}" ]; then
+              cp -a "/usr/bin/${tool}" "./rootfs/usr/bin/${tool}"
+            fi
+          done
+          python3 ./scripts/import-fedora-rt.py ./fedora-packages.txt
+          if [ -f ./rootfs/etc/xdg/lxqt/panel.conf ]; then
+            sed -i '\|^icon=/usr/share/icons/hicolor/scalable/places/start-here\.svg$|d' ./rootfs/etc/xdg/lxqt/panel.conf
+          fi
+          if [ -d ./rootfs/usr/share/icons/Papirus ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -f ./rootfs/usr/share/icons/Papirus || true
+          fi
+          mkdir -p ./rootfs/etc/pki/tls/certs ./rootfs/etc/ssl/certs ./rootfs/etc/pki/ca-trust/extracted/pem
+          if [ -f /etc/pki/tls/certs/ca-bundle.crt ]; then
+            cp -aL /etc/pki/tls/certs/ca-bundle.crt ./rootfs/etc/pki/tls/certs/ca-bundle.crt
+          elif [ -f /etc/ssl/certs/ca-certificates.crt ]; then
+            cp -aL /etc/ssl/certs/ca-certificates.crt ./rootfs/etc/pki/tls/certs/ca-bundle.crt
+          fi
+          ln -sf /etc/pki/tls/certs/ca-bundle.crt ./rootfs/etc/ssl/certs/ca-certificates.crt
+            ln -sf /etc/pki/tls/certs/ca-bundle.crt ./rootfs/etc/ssl/cert.pem
+            ln -sf /etc/pki/tls/certs/ca-bundle.crt ./rootfs/etc/pki/tls/cert.pem
+          ln -sf /etc/pki/tls/certs/ca-bundle.crt ./rootfs/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+
+          mkdir -p ./rootfs/usr/lib/bootupd/updates/EFI/BOOT ./rootfs/usr/lib/bootupd/updates/EFI/systemd
+          EFI_SRC=$(find ./rootfs/usr/lib/systemd/boot/efi -name 'systemd-bootx64.efi' -type f 2>/dev/null | head -n 1)
+          if [ -z "$EFI_SRC" ] && [ -f /usr/lib/systemd/boot/efi/systemd-bootx64.efi ]; then
+            EFI_SRC=/usr/lib/systemd/boot/efi/systemd-bootx64.efi
+          fi
+          if [ -n "$EFI_SRC" ]; then
+            cp -a "$EFI_SRC" ./rootfs/usr/lib/bootupd/updates/EFI/BOOT/BOOTX64.EFI
+            cp -a "$EFI_SRC" ./rootfs/usr/lib/bootupd/updates/EFI/systemd/systemd-bootx64.efi
+          fi
+          if [ -d ./rootfs/usr/share/mime ] && command -v update-mime-database >/dev/null 2>&1; then
+            update-mime-database ./rootfs/usr/share/mime || true
+          fi
+          if [ -d ./rootfs/usr/share/applications ] && command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database ./rootfs/usr/share/applications || true
+          fi
+          python3 ./scripts/pack-layers.py snap /tmp/snaps/s1_fedora.pkl
+          python3 ./scripts/pack-layers.py diff /tmp/snaps/s0_fsdk.pkl /tmp/snaps/s1_fedora.pkl ./layer1-fedora-rt.tar
+
+          # === [Layer 02] 编译并安装 wlroots 0.18 + libsfdo + labwc ===
+          REPO_DIR="$(pwd)"
+          export PKG_CONFIG_PATH="/tmp/pkg-out/usr/lib/pkgconfig:/usr/lib64/pkgconfig:/usr/share/pkgconfig"
+          mkdir -p /tmp/src-build && cd /tmp/src-build
+
+          git clone --depth 1 --branch 0.18.2 https://gitlab.freedesktop.org/wlroots/wlroots.git
+          meson setup wlroots/build wlroots --prefix=/usr --libdir=/usr/lib -Dexamples=false -Dwerror=false -Dxwayland=enabled -Dbackends=drm,libinput
+          ninja -C wlroots/build
+          DESTDIR=/tmp/pkg-out ninja -C wlroots/build install
+          ninja -C wlroots/build install
+
+          git clone --depth 1 --branch v0.1.3 https://gitlab.freedesktop.org/vyivel/libsfdo.git
+          meson setup libsfdo/build libsfdo --prefix=/usr --libdir=/usr/lib
+          ninja -C libsfdo/build
+          DESTDIR=/tmp/pkg-out ninja -C libsfdo/build install
+          ninja -C libsfdo/build install
+
+          git clone --depth 1 --branch 0.8.3 https://github.com/labwc/labwc.git
+          meson setup labwc/build labwc --prefix=/usr --libdir=/usr/lib -Dxwayland=enabled
+          ninja -C labwc/build
+          DESTDIR=/tmp/pkg-out ninja -C labwc/build install
+
+          cp -a /tmp/pkg-out/usr/* "${REPO_DIR}/rootfs/usr/"
+          cd "${REPO_DIR}"
+          for _ in 1 2 3 4; do
+            ldconfig -r ./rootfs
+            MISSING=$(chroot ./rootfs /usr/bin/ldd /usr/bin/labwc 2>/dev/null | awk '/=> not found/ {print $1}' | sort -u)
+            [ -z "$MISSING" ] && break
+            for lib in $MISSING; do
+              base="${lib%%.so*}.so"
+              cp -a /usr/lib64/${base}* ./rootfs/usr/lib/ 2>/dev/null || true
+            done
+          done
+          ldconfig -r ./rootfs
+          python3 ./scripts/pack-layers.py snap /tmp/snaps/s2_labwc.pkl
+          python3 ./scripts/pack-layers.py diff /tmp/snaps/s1_fedora.pkl /tmp/snaps/s2_labwc.pkl ./layer2-labwc.tar
+
+          # === [Layer 03] 合入 overlay/ 配置、用户/PAM 与 systemd 服务单元 ===
+          cp -a ./overlay/. ./rootfs/
+          ln -sf ../usr/lib/os-release ./rootfs/etc/os-release
+
+          mkdir -p ./rootfs/sys ./rootfs/proc ./rootfs/dev ./rootfs/run ./rootfs/tmp ./rootfs/mnt ./rootfs/media ./rootfs/efi ./rootfs/etc ./rootfs/var/roothome
+          ln -sfn sysroot/ostree ./rootfs/ostree
+          mkdir -p ./rootfs/boot/efi ./rootfs/etc/ostree/remotes.d ./rootfs/var/lib/containers/storage ./rootfs/var/lib/bootc ./rootfs/etc/ssl/certs ./rootfs/etc/pki/tls/certs
+          if [ -f ./rootfs/etc/pki/tls/certs/ca-bundle.crt ]; then
+            ln -sf /etc/pki/tls/certs/ca-bundle.crt ./rootfs/etc/ssl/certs/ca-certificates.crt
+          elif [ -f ./rootfs/etc/ssl/certs/ca-certificates.crt ]; then
+            ln -sf /etc/ssl/certs/ca-certificates.crt ./rootfs/etc/pki/tls/certs/ca-bundle.crt
+          fi
+          chmod 1777 ./rootfs/tmp
+          mkdir -p ./rootfs/usr/share/empty.sshd
+          chown -R 0:0 ./rootfs/usr/share/empty.sshd ./rootfs/etc/ssh ./rootfs/etc/systemd/system/sshd.service ./rootfs/usr/lib/sysusers.d/sshd.conf ./rootfs/usr/lib/tmpfiles.d/sshd.conf
+          chmod 0711 ./rootfs/usr/share/empty.sshd
+          chmod 0755 ./rootfs/etc/ssh ./rootfs/etc/ssh/sshd_config.d
+          chmod 0644 ./rootfs/etc/ssh/sshd_config ./rootfs/etc/ssh/sshd_config.d/*.conf ./rootfs/etc/systemd/system/sshd.service ./rootfs/usr/lib/sysusers.d/sshd.conf ./rootfs/usr/lib/tmpfiles.d/sshd.conf
+          chmod 0700 ./rootfs/var/roothome
+          rm -rf ./rootfs/root && ln -sfn var/roothome ./rootfs/root
+          cp -a ./overlay/var/roothome/.bash_profile ./rootfs/var/roothome/.bash_profile
+
+          touch ./rootfs/etc/passwd ./rootfs/etc/group
+          grep -q '^root:' ./rootfs/etc/passwd || echo 'root:x:0:0:root:/root:/bin/bash' >> ./rootfs/etc/passwd
+          grep -q '^nobody:' ./rootfs/etc/passwd || echo 'nobody:x:65534:65534:Nobody:/:/sbin/nologin' >> ./rootfs/etc/passwd
+          grep -q '^messagebus:' ./rootfs/etc/passwd || echo 'messagebus:x:81:81:System message bus:/:/sbin/nologin' >> ./rootfs/etc/passwd
+          grep -q '^dbus:' ./rootfs/etc/passwd || echo 'dbus:x:81:81:System message bus:/:/sbin/nologin' >> ./rootfs/etc/passwd
+          for grp in 'root:x:0:' 'adm:x:4:' 'tty:x:5:' 'disk:x:6:' 'wheel:x:10:' 'utmp:x:22:' 'messagebus:x:81:' 'dbus:x:81:' 'systemd-journal:x:190:' 'nobody:x:65534:'; do
+            gname="${grp%%:*}"
+            grep -q "^${gname}:" ./rootfs/etc/group || echo "$grp" >> ./rootfs/etc/group
+          done
+
+          : > ./rootfs/etc/machine-id
+          printf 'root:*:19000:0:99999:7:::\nnobody:*:19000:0:99999:7:::\n' > ./rootfs/etc/shadow
+          echo 'root:root' | chpasswd -R "$(realpath ./rootfs)"
+          chmod 0640 ./rootfs/etc/shadow
+
+          mkdir -p ./rootfs/etc/systemd/system/local-fs.target.wants \
+                   ./rootfs/etc/systemd/system/sockets.target.wants \
+                   ./rootfs/etc/systemd/system/multi-user.target.wants \
+                   ./rootfs/etc/systemd/system/graphical.target.wants
+          rm -rf ./rootfs/usr/lib/systemd/system/systemd-logind.service.d ./rootfs/etc/systemd/system/systemd-logind.service.d
+          ln -sf /dev/null ./rootfs/etc/systemd/system/systemd-firstboot.service
+          mkdir -p ./rootfs/etc/systemd/system/paths.target.wants
+          ln -sf /etc/systemd/system/ostree-remount.service ./rootfs/etc/systemd/system/local-fs.target.wants/ostree-remount.service
+          ln -sf /etc/systemd/system/ostree-finalize-staged.path ./rootfs/etc/systemd/system/paths.target.wants/ostree-finalize-staged.path
+          ln -sf /etc/systemd/system/dbus.socket ./rootfs/etc/systemd/system/sockets.target.wants/dbus.socket
+          ln -sf /etc/systemd/system/dbus.service ./rootfs/etc/systemd/system/multi-user.target.wants/dbus.service
+          ln -sf /etc/systemd/system/systemd-logind.service ./rootfs/etc/systemd/system/multi-user.target.wants/systemd-logind.service
+          ln -sf /etc/systemd/system/vmtoolsd.service ./rootfs/etc/systemd/system/multi-user.target.wants/vmtoolsd.service
+
+          if [ ! -f ./rootfs/usr/share/dbus-1/system.conf ]; then
+            mkdir -p ./rootfs/usr/share/dbus-1/system.d ./rootfs/etc/dbus-1/system.d
+            printf '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd"><busconfig><type>system</type><user>messagebus</user><fork/><pidfile>/run/dbus/pid</pidfile><listen>unix:path=/run/dbus/system_bus_socket</listen><auth>EXTERNAL</auth><includedir>/usr/share/dbus-1/system.d</includedir><includedir>/etc/dbus-1/system.d</includedir><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/><allow user="*"/></policy></busconfig>\n' > ./rootfs/usr/share/dbus-1/system.conf
+          fi
+          if [ ! -f ./rootfs/usr/share/dbus-1/session.conf ]; then
+            sed 's|<type>system</type>|<type>session</type>|; s|<user>messagebus</user>||; s|<fork/>||; s|<pidfile>/run/dbus/pid</pidfile>||; s|/run/dbus/system_bus_socket|/tmp/dbus-session-fallback|; s|system.d|session.d|g' ./rootfs/usr/share/dbus-1/system.conf > ./rootfs/usr/share/dbus-1/session.conf
+          fi
+
+          touch ./rootfs/etc/ld.so.conf
+          for d in /usr/lib /usr/lib64 /usr/local/lib /usr/local/lib64; do
+            grep -qxF "$d" ./rootfs/etc/ld.so.conf || echo "$d" >> ./rootfs/etc/ld.so.conf
+          done
+          grep -qxF "include /etc/ld.so.conf.d/*.conf" ./rootfs/etc/ld.so.conf || echo "include /etc/ld.so.conf.d/*.conf" >> ./rootfs/etc/ld.so.conf
+          mkdir -p ./rootfs/etc/systemd/system/getty.target.wants
+          ln -sf /usr/lib/systemd/system/getty@.service ./rootfs/etc/systemd/system/getty.target.wants/getty@tty1.service
+
+          mkdir -p ./rootfs/usr/etc/pam.d ./rootfs/usr/etc/systemd/system
+          ldconfig -r ./rootfs
+          mkdir -p ./rootfs/var/cache/fontconfig
+          chroot ./rootfs /usr/bin/fc-cache -fv || true
+          cp -af ./rootfs/etc/. ./rootfs/usr/etc/
+
+          # 构建期完整性校验
+          chroot ./rootfs /usr/bin/ldd /usr/bin/labwc | grep -q "not found" && exit 1 || true
+          for b in /usr/bin/bootc /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo /usr/bin/bootupctl /usr/lib/ostree/ostree-remount /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
+            chroot ./rootfs /opt/fedora-rt/lib64/ld-linux-x86-64.so.2 --list "$b" | grep -q "not found" && exit 1
+          done
+          mount -t proc proc ./rootfs/proc
+          trap 'umount ./rootfs/proc 2>/dev/null || true' EXIT
+          chroot ./rootfs /usr/bin/bootc --version
+          chroot ./rootfs /usr/bin/podman --version
+          chroot ./rootfs /usr/bin/bootupctl --version
+          chroot ./rootfs /usr/bin/env -i /usr/lib/systemd/systemd --version
+          umount ./rootfs/proc
+          trap - EXIT
+
+          python3 ./scripts/pack-layers.py snap /tmp/snaps/s3_overlay.pkl
+
+          # 导出 4 个增量层 tarball
+          python3 ./scripts/pack-layers.py diff /tmp/snaps/s2_labwc.pkl /tmp/snaps/s3_overlay.pkl ./layer3-overlay.tar
+
+      - name: Commit 4-layer bootc OCI image & Push to GHCR
+        env:
+          STORAGE_DRIVER: vfs
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | buildah login -u "${{ github.actor }}" --password-stdin ghcr.io
+          BUILD_DATE=$(date -u +%Y%m%d)
+          SHORT_SHA="${GITHUB_SHA::7}"
+          VERSION_TAG="${BUILD_DATE}-${SHORT_SHA}"
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          IMAGE_VERSIONED="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION_TAG}"
+
+          CTR=$(buildah from scratch)
+          buildah add "$CTR" ./layer0-fsdk.tar /
+          IMG_0=$(buildah commit "$CTR")
+
+          CTR=$(buildah from "$IMG_0")
+          buildah add "$CTR" ./layer1-fedora-rt.tar /
+          IMG_1=$(buildah commit "$CTR")
+
+          CTR=$(buildah from "$IMG_1")
+          buildah add "$CTR" ./layer2-labwc.tar /
+          IMG_2=$(buildah commit "$CTR")
+
+          CTR=$(buildah from "$IMG_2")
+          buildah add "$CTR" ./layer3-overlay.tar /
+          buildah config \
+            --label containers.bootc=1 \
+            --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
+            --cmd '["/sbin/init"]' \
+            "$CTR"
+          buildah commit "$CTR" "$IMAGE_NAME"
+          buildah tag "$IMAGE_NAME" "$IMAGE_VERSIONED"
+          buildah push "$IMAGE_NAME"
+          buildah push "$IMAGE_VERSIONED"
+          echo "Published tags: latest, ${VERSION_TAG}"
