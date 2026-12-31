@@ -40,8 +40,6 @@ def should_copy_rpm_file(p):
         "/usr/bin/",
         "/usr/sbin/",
         "/usr/libexec/",
-        "/usr/lib/ostree/",
-        "/usr/lib64/open-vm-tools/",
         "/usr/share/lxqt/",
         "/usr/share/applications/",
         "/usr/share/icons/",
