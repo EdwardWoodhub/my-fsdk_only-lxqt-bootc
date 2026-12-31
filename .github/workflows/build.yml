@@ -104,7 +104,7 @@ jobs:
             echo "[NOTE] No restored self-cache found; building directly with FSDK upstream remotes."
           fi
 
-          # === [Layer 00] 构建 Freedesktop SDK 核心底座、内核 initramfs 与静态 init 跳板 ===
+          # === [Layer 00] 构建 Freedesktop SDK 核心底座与原生 dracut 113 initramfs ===
           bst -c /tmp/bst-build.yaml --fetchers 8 build image/rootfs.bst
           rm -rf ./rootfs && bst -c /tmp/bst-build.yaml artifact checkout image/rootfs.bst --directory ./rootfs
 

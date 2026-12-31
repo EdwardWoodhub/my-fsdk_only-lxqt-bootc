@@ -47,7 +47,6 @@ def should_copy_rpm_file(p):
         "/usr/share/fonts/",
         "/usr/share/themes/",
         "/etc/xdg/lxqt/",
-        "/etc/vmware-tools/",
         "/etc/containers/",
     )
     return p.startswith(allowed_prefixes)
