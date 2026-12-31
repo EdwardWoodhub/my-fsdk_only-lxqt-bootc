@@ -292,21 +292,112 @@ jobs:
           fi
           rm -f ./rootfs/boot/vmlinux ./rootfs/boot/vmlinuz ./rootfs/boot/System.map
 
-          depmod -b ./rootfs "${KVER}"
-          mkdir -p /lib/modules
-          ln -sfn "$(pwd)/rootfs/usr/lib/modules/${KVER}" "/lib/modules/${KVER}"
-          printf '#!/bin/sh\n/usr/lib/ostree/ostree-prepare-root /sysroot\n' > /tmp/50-ostree-prepare-root.sh
-          chmod 0755 /tmp/50-ostree-prepare-root.sh
-          dracut --force --no-hostonly --omit "systemd systemd-initrd dracut-systemd" --add "ostree" \
-            --include "/tmp/50-ostree-prepare-root.sh" "/lib/dracut/hooks/pre-pivot/50-ostree-prepare-root.sh" \
-            --add-drivers "overlay virtio_blk virtio_pci virtio_scsi sd_mod ext4" \
-            --include "./rootfs/usr/lib/ostree/prepare-root.conf" "/usr/lib/ostree/prepare-root.conf" \
-            --kver "${KVER}" --kmoddir "./rootfs/usr/lib/modules/${KVER}" \
-            "./rootfs/usr/lib/modules/${KVER}/initramfs.img"
-          rm -f "/lib/modules/${KVER}"
+          # 先建立 FSDK 动态链接环境与 systemd RPATH，再在 chroot 内运行原生 depmod + dracut 113
+          mkdir -p ./rootfs/usr/bin ./rootfs/lib64 ./rootfs/etc/ld.so.conf.d ./rootfs/usr/etc/ld.so.conf.d ./rootfs/etc
+          rm -f ./rootfs/lib64/ld-linux-x86-64.so.2
+          REAL_LDSO=$(find -L ./rootfs/usr/lib -name 'ld-linux-x86-64.so.2' -type f 2>/dev/null | head -n 1)
+          test -n "$REAL_LDSO"
+          cp -L "$REAL_LDSO" ./rootfs/lib64/ld-linux-x86-64.so.2
+          chmod 0755 ./rootfs/lib64/ld-linux-x86-64.so.2
 
-          mkdir -p ./rootfs/usr/bin ./rootfs/lib64
-          rm -f ./rootfs/usr/bin/init ./rootfs/lib64/ld-linux-x86-64.so.2
+          for bin in ./rootfs/usr/lib/systemd/systemd ./rootfs/usr/lib/systemd/systemd-*; do
+            if [ -f "$bin" ] && [ ! -L "$bin" ] && head -c 4 "$bin" | grep -q $'\x7fELF'; then
+              patchelf --set-rpath "/usr/lib/x86_64-linux-gnu/systemd:/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib" "$bin" || true
+            fi
+          done
+
+          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/etc/ld.so.conf.d/00-fsdk.conf
+          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/usr/etc/ld.so.conf.d/00-fsdk.conf
+          ldconfig -r ./rootfs
+          cp -a ./rootfs/etc/ld.so.cache ./rootfs/usr/etc/ld.so.cache || true
+          [ -e ./rootfs/etc/os-release ] || ln -sf ../usr/lib/os-release ./rootfs/etc/os-release
+
+          echo "--- Pre-dracut ostree unit check (Layer 00 FSDK) ---"
+          find ./rootfs/usr ./rootfs/etc -iname "*ostree*.service" 2>/dev/null | sort || true
+          mkdir -p ./rootfs/usr/lib/systemd/system
+          if [ ! -f ./rootfs/usr/lib/systemd/system/ostree-prepare-root.service ]; then
+            echo "[NOTE] ostree-prepare-root.service missing in Layer 00 FSDK rootfs; installing from overlay/"
+            cp -a ./overlay/usr/lib/systemd/system/ostree-prepare-root.service ./rootfs/usr/lib/systemd/system/ostree-prepare-root.service
+          fi
+
+          mkdir -p ./rootfs/proc ./rootfs/sys ./rootfs/dev ./rootfs/run ./rootfs/tmp ./rootfs/var/tmp
+          chmod 1777 ./rootfs/tmp ./rootfs/var/tmp
+          cleanup_dracut_mounts() {
+            for m in run dev sys proc; do
+              umount "./rootfs/${m}" 2>/dev/null || true
+            done
+          }
+          trap cleanup_dracut_mounts EXIT
+          mount -t proc proc ./rootfs/proc
+          mount -t sysfs sysfs ./rootfs/sys
+          mount --bind /dev ./rootfs/dev
+          mount -t tmpfs tmpfs ./rootfs/run
+
+          for p_rel in /usr/bin/dracut-install /usr/lib/ostree/ostree-prepare-root /usr/lib/bootc/initramfs-setup /usr/lib/systemd/systemd; do
+            echo "[PRE-DRACUT LDD] ${p_rel}"
+            chroot ./rootfs /usr/bin/ldd "${p_rel}" > /tmp/pre-dracut-ldd.out 2>&1 || true
+            if grep -q "not found" /tmp/pre-dracut-ldd.out; then
+              echo "ERROR: unresolved shared libs in ${p_rel}"
+              cat /tmp/pre-dracut-ldd.out
+              exit 1
+            fi
+          done
+
+          chroot ./rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            depmod "${KVER}"
+
+          chroot ./rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            dracut --force --no-hostonly \
+            --add "systemd systemd-initrd dracut-systemd ostree bootc" \
+            --add-drivers "vmw_pvscsi nvme erofs overlay" \
+            --kver "${KVER}" \
+            "/usr/lib/modules/${KVER}/initramfs.img"
+
+          echo "=== Batch 3 native initramfs verification ==="
+          ls -lh "./rootfs/usr/lib/modules/${KVER}/initramfs.img"
+          chroot ./rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            lsinitrd --mod "/usr/lib/modules/${KVER}/initramfs.img" | tee /tmp/initrd-mods.txt
+          chroot ./rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            lsinitrd "/usr/lib/modules/${KVER}/initramfs.img" > /tmp/initrd-files.txt
+
+          for mod in systemd systemd-initrd dracut-systemd ostree bootc; do
+            if ! grep -Eq "^${mod}[[:space:]]*$" /tmp/initrd-mods.txt; then
+              echo "ERROR: dracut module missing from initramfs: ${mod}"
+              exit 1
+            fi
+          done
+          if grep -q "__w/" /tmp/initrd-files.txt; then
+            echo "ERROR: CI workspace path leaked into initramfs:"
+            grep "__w/" /tmp/initrd-files.txt | head -n 10
+            exit 1
+          fi
+          for pat in \
+            '[[:space:]]usr/lib/systemd/systemd$' \
+            '[[:space:]]usr/lib/ostree/ostree-prepare-root$' \
+            '[[:space:]]usr/lib/ostree/prepare-root\.conf$' \
+            'ostree-prepare-root\.service$' \
+            'bootc-root-setup\.service$' \
+            '[[:space:]]usr/lib/bootc/initramfs-setup$' \
+            'vmw_pvscsi\.ko$' \
+            'nvme\.ko$' \
+            'erofs\.ko$' \
+            'overlay\.ko$'; do
+            if ! grep -Eq "${pat}" /tmp/initrd-files.txt; then
+              echo "ERROR: expected entry missing from initramfs (pattern=${pat})"
+              exit 1
+            fi
+            echo "[INITRD OK] ${pat}"
+          done
+
+          umount ./rootfs/run
+          umount ./rootfs/dev
+          umount ./rootfs/sys
+          umount ./rootfs/proc
+          trap - EXIT
+          rm -rf ./rootfs/var/tmp/dracut.*
+
+          # 阶段 1 暂留 init_wrapper.c（dracut 之后执行，不污染 initramfs 内真正的 systemd）
+          rm -f ./rootfs/usr/bin/init
           if [ ! -f ./rootfs/usr/lib/systemd/systemd.real ]; then
             mv ./rootfs/usr/lib/systemd/systemd ./rootfs/usr/lib/systemd/systemd.real
           fi
@@ -330,21 +421,6 @@ jobs:
           gcc -static -O2 /tmp/init_wrapper.c -o ./rootfs/usr/lib/systemd/systemd
           chmod 0755 ./rootfs/usr/lib/systemd/systemd
           ln -sfn /usr/lib/systemd/systemd ./rootfs/usr/bin/init
-          REAL_LDSO=$(find -L ./rootfs/usr/lib -name 'ld-linux-x86-64.so.2' -type f 2>/dev/null | head -n 1)
-          test -n "$REAL_LDSO"
-          cp -L "$REAL_LDSO" ./rootfs/lib64/ld-linux-x86-64.so.2
-          chmod 0755 ./rootfs/lib64/ld-linux-x86-64.so.2
-
-          for bin in ./rootfs/usr/lib/systemd/systemd.real ./rootfs/usr/lib/systemd/systemd-*; do
-            if [ -f "$bin" ] && [ ! -L "$bin" ] && head -c 4 "$bin" | grep -q $'\x7fELF'; then
-              patchelf --set-rpath "/usr/lib/x86_64-linux-gnu/systemd:/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib" "$bin" || true
-            fi
-          done
-          mkdir -p ./rootfs/etc/ld.so.conf.d ./rootfs/usr/etc/ld.so.conf.d
-          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/etc/ld.so.conf.d/00-fsdk.conf
-          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/usr/etc/ld.so.conf.d/00-fsdk.conf
-          ldconfig -r ./rootfs
-          cp -a ./rootfs/etc/ld.so.cache ./rootfs/usr/etc/ld.so.cache || true
           # Batch 2 预检：在 Layer 01 Fedora 覆盖前验证原生 FSDK 二进制依赖与版本
           echo "--- Batch 2 native FSDK check (pre-Fedora overlay) ---"
           for p_rel in /usr/bin/bootc /usr/bin/system-reinstall-bootc /usr/lib/bootc/initramfs-setup /usr/libexec/bootupd /usr/bin/bootupctl /usr/bin/bootupd /usr/bin/vmtoolsd /usr/sbin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
