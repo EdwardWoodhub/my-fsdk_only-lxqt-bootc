@@ -3,6 +3,9 @@ kind: cmake
 build-depends:
   - junctions/freedesktop-sdk.bst:public-stacks/buildsystem-cmake.bst
   - junctions/freedesktop-sdk.bst:components/perl.bst
+  - deps/qtbase.bst
+  - junctions/freedesktop-sdk.bst:components/mesa-headers.bst
+  - junctions/freedesktop-sdk.bst:components/pkg-config.bst
 
 variables:
   cmake-local: >-

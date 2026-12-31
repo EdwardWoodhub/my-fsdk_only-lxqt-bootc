@@ -4,10 +4,12 @@ build-depends:
   - junctions/freedesktop-sdk.bst:public-stacks/buildsystem-cmake.bst
   - junctions/freedesktop-sdk.bst:components/extra-cmake-modules.bst
   - junctions/freedesktop-sdk.bst:components/wayland.bst
+  - deps/qtbase.bst
 
 variables:
   cmake-local: >-
     -DCMAKE_BUILD_TYPE=Release
+    -DBUILD_TESTING=OFF
 
 public:
   bst:
