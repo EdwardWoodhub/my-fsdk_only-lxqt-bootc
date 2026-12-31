@@ -68,6 +68,13 @@ jobs:
         deps/lxqt-globalkeys.bst
         deps/libfm-qt.bst
         deps/qtermwidget.bst
+        deps/lxqt-panel.bst
+        deps/pcmanfm-qt.bst
+        deps/lxqt-notificationd.bst
+        deps/qterminal.bst
+        deps/lxqt-qtplugin.bst
+        deps/lxqt-session.bst
+        deps/lximage-qt.bst
         system/rootfs-config.bst
         system/bootc-kernel-layout.bst
 
@@ -608,7 +615,11 @@ jobs:
               cp -a "/usr/bin/${tool}" "./rootfs/usr/bin/${tool}"
             fi
           done
-          python3 ./scripts/import-fedora-rt.py ./fedora-packages.txt
+          if grep -vE '^\s*(#|$|@build:)' ./fedora-packages.txt | grep -q .; then
+            python3 ./scripts/import-fedora-rt.py ./fedora-packages.txt
+          else
+            echo "No Fedora runtime packages left; skipping /opt/fedora-rt import."
+          fi
           if [ -f ./rootfs/etc/xdg/lxqt/panel.conf ]; then
             sed -i '\|^icon=/usr/share/icons/hicolor/scalable/places/start-here\.svg$|d' ./rootfs/etc/xdg/lxqt/panel.conf
           fi
@@ -806,12 +817,12 @@ jobs:
           done
           QT6_SEARCH_DIRS=""
           for d in ./rootfs/usr/lib ./rootfs/usr/plugins; do [ -d "$d" ] && QT6_SEARCH_DIRS="$QT6_SEARCH_DIRS $d"; done
-          for qtplat in 'libqwayland*.so' 'libqxcb*.so'; do
-            FOUND_P=$(find $QT6_SEARCH_DIRS -name "$qtplat" | head -n 1)
-            [ -n "$FOUND_P" ] || { echo "ERROR: missing Qt6 plugin $qtplat in $QT6_SEARCH_DIRS"; exit 1; }
-            REL_P="${FOUND_P#./rootfs}"
-            ! chroot ./rootfs /usr/bin/ldd "$REL_P" | grep -q 'not found' || { echo "ERROR: unresolved deps in $REL_P"; chroot ./rootfs /usr/bin/ldd "$REL_P"; exit 1; }
-            echo "[NATIVE OK] Qt6 plugin $REL_P"
+          for qtplat in \
+            /usr/plugins/platforms/libqwayland.so \
+            /usr/plugins/platforms/libqxcb.so; do
+            test -e "./rootfs${qtplat}" || { echo "ERROR: missing Qt6 platform plugin ${qtplat}"; exit 1; }
+            ! chroot ./rootfs /usr/bin/ldd "$qtplat" | grep -q 'not found' || { echo "ERROR: unresolved deps in $qtplat"; chroot ./rootfs /usr/bin/ldd "$qtplat"; exit 1; }
+            echo "[NATIVE OK] Qt6 plugin $qtplat"
           done
           echo "[NATIVE OK] Qt6 6.12.1 core + svg + wayland/xcb plugins"
           echo "[QT6 PLUGINS] $(find $QT6_SEARCH_DIRS \( -path '*plugins/platforms/*' -o -path '*wayland-shell-integration/*' -o -path '*wayland-graphics-integration-client/*' -o -path '*plugins/imageformats/*' -o -path '*plugins/iconengines/*' \) | sed 's|^./rootfs||' | sort | tr '\n' ' ')"
@@ -840,6 +851,26 @@ jobs:
           test -d ./rootfs/usr/share/lxqt/themes || { echo "ERROR: missing /usr/share/lxqt/themes"; exit 1; }
           test -x ./rootfs/usr/bin/qtxdg-mat || { echo "ERROR: missing /usr/bin/qtxdg-mat"; exit 1; }
           echo "[NATIVE OK] Batch 3c-2 foundations + lxqt-themes"
+          test ! -e ./rootfs/opt/fedora-rt || { echo "ERROR: /opt/fedora-rt must not exist when 0 runtime packages remain"; exit 1; }
+          echo "[NATIVE OK] /opt/fedora-rt retired (0 Fedora runtime packages)"
+          for bin in \
+            /usr/bin/lxqt-panel \
+            /usr/bin/pcmanfm-qt \
+            /usr/bin/lxqt-notificationd \
+            /usr/bin/qterminal \
+            /usr/bin/lxqt-session \
+            /usr/bin/lximage-qt; do
+            test -x "./rootfs${bin}" || { echo "ERROR: missing binary ${bin}"; exit 1; }
+            ! chroot ./rootfs /usr/bin/ldd "$bin" | grep -q 'not found' || { echo "ERROR: unresolved deps in $bin"; chroot ./rootfs /usr/bin/ldd "$bin"; exit 1; }
+            echo "[NATIVE OK] $bin"
+          done
+          test -e ./rootfs/usr/plugins/platformthemes/libqtlxqt.so || { echo "ERROR: missing /usr/plugins/platformthemes/libqtlxqt.so"; exit 1; }
+          ! chroot ./rootfs /usr/bin/ldd /usr/plugins/platformthemes/libqtlxqt.so | grep -q 'not found' || { echo "ERROR: unresolved deps in libqtlxqt.so"; exit 1; }
+          echo "[NATIVE OK] plugin /usr/plugins/platformthemes/libqtlxqt.so"
+          PANEL_PLUGINS=$(find ./rootfs/usr/lib/lxqt-panel -name '*.so' 2>/dev/null | sed 's|.*/||' | sort | tr '\n' ' ')
+          [ -n "$PANEL_PLUGINS" ] || { echo "ERROR: no plugins under /usr/lib/lxqt-panel"; exit 1; }
+          echo "[LXQT-PANEL PLUGINS] $PANEL_PLUGINS"
+          echo "[NATIVE OK] Batch 3d LXQt desktop apps complete"
           echo "--- Inspect native container helpers & ssh-sk-helper ---"
           find ./rootfs/usr/libexec ./rootfs/usr/lib -maxdepth 3 \( -name netavark -o -name aardvark-dns -o -name ssh-sk-helper \) 2>/dev/null || true
           if [ -e ./rootfs/usr/libexec/ssh-sk-helper ]; then
