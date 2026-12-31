@@ -108,6 +108,32 @@ jobs:
           bst -c /tmp/bst-build.yaml --fetchers 8 build image/rootfs.bst
           rm -rf ./rootfs && bst -c /tmp/bst-build.yaml artifact checkout image/rootfs.bst --directory ./rootfs
 
+          # restore-key 命中时，open-vm-tools 等缓存产物会跳过拉取纯 build-depends（如 rpcsvc-proto）；
+          # 在关闭只读自建缓存服务前补齐 11 个自建产物，避免下一步 Push 11 报 is not cached。
+          if [ "${{ steps.bst-restore.outputs.cache-hit }}" != "true" ] && [ -n "$IN_PID" ] && [ -n "${IN_PORT:-}" ]; then
+            cat > /tmp/bst-pull-self.yaml << YAML
+          artifacts:
+            override-project-caches: true
+            servers:
+            - url: http://127.0.0.1:${IN_PORT}
+              push: false
+              type: all
+          YAML
+            echo "--- Pre-pull 11 self-built artifacts (incl. build-only deps) from restored self-cache ---"
+            bst -c /tmp/bst-pull-self.yaml --fetchers 4 artifact pull --deps none \
+              deps/bootc.bst \
+              deps/bootupd.bst \
+              deps/open-vm-tools.bst \
+              deps/wlroots.bst \
+              deps/labwc.bst \
+              deps/seatd.bst \
+              deps/libdisplay-info.bst \
+              deps/libsfdo.bst \
+              deps/rpcsvc-proto.bst \
+              system/rootfs-config.bst \
+              system/bootc-kernel-layout.bst
+          fi
+
           cleanup_in
           IN_PID=""
           [ -f /tmp/bst-in.log ] && cat /tmp/bst-in.log || true
