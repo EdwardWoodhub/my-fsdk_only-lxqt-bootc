@@ -18,13 +18,14 @@ config:
   install-commands:
     (>):
       - |
-        if ! find "%{install-root}" -name 'libQt6Svg.so.6' | grep -q .; then
-          echo "=== qtsvg missing libQt6Svg.so.6 ==="
-          grep -E "xmlstream" /usr/include/QtCore/qtcore-config.h /usr/include/qt6/QtCore/qtcore-config.h 2>/dev/null || true
-          grep -E "^(Qt6Gui|Qt6Widgets|WrapOpenGL|OpenGL|EGL)" _builddir/CMakeCache.txt 2>/dev/null | head -n 15 || true
-          exit 1
-        fi
-        test -e "%{install-root}/usr/lib/libQt6Svg.so.6" || { echo "=== unexpected libQt6Svg.so.6 path ==="; find "%{install-root}" -name 'libQt6Svg*'; exit 1; }
+        for f in libQt6Svg.so.6 libQt6SvgWidgets.so.6; do
+          if [ ! -e "%{install-root}/usr/lib/$f" ]; then
+            echo "=== qtsvg missing /usr/lib/$f ==="
+            find "%{install-root}" -name 'libQt6Svg*' | head -n 30
+            exit 1
+          fi
+        done
+
 
 public:
   bst:
