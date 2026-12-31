@@ -108,6 +108,32 @@ jobs:
           bst -c /tmp/bst-build.yaml --fetchers 8 build image/rootfs.bst
           rm -rf ./rootfs && bst -c /tmp/bst-build.yaml artifact checkout image/rootfs.bst --directory ./rootfs
 
+          # restore-key 命中时，open-vm-tools 等缓存产物会跳过拉取纯 build-depends（如 rpcsvc-proto）；
+          # 在关闭只读自建缓存服务前补齐 11 个自建产物，避免下一步 Push 11 报 is not cached。
+          if [ "${{ steps.bst-restore.outputs.cache-hit }}" != "true" ] && [ -n "$IN_PID" ] && [ -n "${IN_PORT:-}" ]; then
+            cat > /tmp/bst-pull-self.yaml << YAML
+          artifacts:
+            override-project-caches: true
+            servers:
+            - url: http://127.0.0.1:${IN_PORT}
+              push: false
+              type: all
+          YAML
+            echo "--- Pre-pull 11 self-built artifacts (incl. build-only deps) from restored self-cache ---"
+            bst -c /tmp/bst-pull-self.yaml --fetchers 4 artifact pull --deps none \
+              deps/bootc.bst \
+              deps/bootupd.bst \
+              deps/open-vm-tools.bst \
+              deps/wlroots.bst \
+              deps/labwc.bst \
+              deps/seatd.bst \
+              deps/libdisplay-info.bst \
+              deps/libsfdo.bst \
+              deps/rpcsvc-proto.bst \
+              system/rootfs-config.bst \
+              system/bootc-kernel-layout.bst
+          fi
+
           cleanup_in
           IN_PID=""
           [ -f /tmp/bst-in.log ] && cat /tmp/bst-in.log || true
@@ -553,7 +579,6 @@ jobs:
           python3 ./scripts/pack-layers.py diff /tmp/snaps/s_empty.pkl /tmp/snaps/s0_fsdk.pkl ./layer0-fsdk.tar
 
           # === [Layer 01] 提取 fedora-packages.txt 软件包与 /opt/fedora-rt 隔离运行时 ===
-          cp -a /usr/bin/lsinitrd ./rootfs/usr/bin/lsinitrd
           for tool in cpio zstd unzstd xz unxz gzip gunzip; do
             if [ -x "/usr/bin/${tool}" ] && [ ! -e "./rootfs/usr/bin/${tool}" ]; then
               cp -a "/usr/bin/${tool}" "./rootfs/usr/bin/${tool}"
@@ -699,7 +724,7 @@ jobs:
           fi
           echo "--- Inspect Mesa GL/default layout ---"
           find ./rootfs/usr/lib/x86_64-linux-gnu/GL/default -maxdepth 4 2>/dev/null || echo "GL/default not found"
-          for b in /usr/bin/bootc /usr/bin/bootupctl /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
+          for b in /usr/bin/bootc /usr/bin/bootupctl /usr/bin/ostree /usr/lib/ostree/ostree-remount /usr/lib/ostree/ostree-prepare-root /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
             LDD_OUT=$(chroot ./rootfs /usr/bin/ldd "$b" 2>&1) || { echo "ERROR: ldd failed for $b: $LDD_OUT"; exit 1; }
             if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
               echo "ERROR: unresolved shared libraries in $b"
@@ -707,7 +732,21 @@ jobs:
               exit 1
             fi
           done
-          for b in /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo /usr/lib/ostree/ostree-remount; do
+          # FSDK components/composefs.bst 将 %{bindir}/** 划入 devel 域；runtime 镜像改为直接校验 libcomposefs.so.1
+          LIBCOMP=$(find ./rootfs/usr/lib/x86_64-linux-gnu -maxdepth 1 \( -name 'libcomposefs.so.1' -o -name 'libcomposefs.so.1.*' \) | sort | head -n 1)
+          if [ -z "$LIBCOMP" ]; then
+            echo "ERROR: libcomposefs.so.1 missing from Layer 00 FSDK rootfs"
+            exit 1
+          fi
+          LIBCOMP_IN="/usr/lib/x86_64-linux-gnu/$(basename "$LIBCOMP")"
+          LDD_OUT=$(chroot ./rootfs /lib64/ld-linux-x86-64.so.2 --list "$LIBCOMP_IN" 2>&1) || { echo "ERROR: loader --list failed for $LIBCOMP_IN: $LDD_OUT"; exit 1; }
+          if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
+            echo "ERROR: unresolved shared libraries in $LIBCOMP_IN"
+            printf '%s\n' "$LDD_OUT"
+            exit 1
+          fi
+          echo "[NATIVE OK] $LIBCOMP_IN"
+          for b in /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo; do
             chroot ./rootfs /opt/fedora-rt/lib64/ld-linux-x86-64.so.2 --list "$b" | grep -q "not found" && exit 1
           done
           mount -t proc proc ./rootfs/proc
