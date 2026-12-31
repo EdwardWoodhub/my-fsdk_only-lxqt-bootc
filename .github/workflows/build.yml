@@ -49,6 +49,9 @@ jobs:
         deps/libuv.bst
         deps/bind-utils.bst
         deps/micro.bst
+        deps/google-noto-sans-cjk-sc-fonts.bst
+        deps/papirus-icon-theme.bst
+        deps/adwaita-icon-theme.bst
         system/rootfs-config.bst
         system/bootc-kernel-layout.bst
 
@@ -754,6 +757,22 @@ jobs:
           test -x ./rootfs/usr/bin/micro || { echo "ERROR: /usr/bin/micro missing or not executable"; exit 1; }
           MICRO_VER=$(chroot ./rootfs /usr/bin/micro -version < /dev/null 2>&1) || { echo "ERROR: micro -version failed: $MICRO_VER"; exit 1; }
           echo "[NATIVE OK] micro: $(printf '%s\n' "$MICRO_VER" | head -n 1)"
+          OTF_CNT=$(find ./rootfs/usr/share/fonts/noto-cjk -maxdepth 1 -name 'NotoSansCJKsc-*.otf' 2>/dev/null | wc -l)
+          [ "$OTF_CNT" -eq 7 ] || { echo "ERROR: expected 7 NotoSansCJKsc OTF files, got $OTF_CNT"; exit 1; }
+          echo "[NATIVE OK] noto-sans-cjk-sc: ${OTF_CNT} OTF weights"
+          for asset in \
+            ./rootfs/usr/share/icons/Papirus/index.theme \
+            ./rootfs/usr/share/icons/Papirus-Dark/index.theme \
+            ./rootfs/usr/share/icons/Papirus-Light/index.theme \
+            ./rootfs/usr/share/icons/Adwaita/index.theme \
+            ./rootfs/usr/share/icons/Adwaita/scalable/status/folder-open.svg \
+            ./rootfs/usr/share/icons/Adwaita/cursors/arrow; do
+            test -e "$asset" || { echo "ERROR: missing asset $asset"; exit 1; }
+          done
+          echo "[NATIVE OK] icon themes: Papirus (3 variants) + Adwaita 51.0"
+          if [ -x ./rootfs/usr/bin/fc-list ]; then
+            chroot ./rootfs /usr/bin/fc-list : family | grep -qi "Noto Sans CJK SC" && echo "[NATIVE OK] fc-list sees Noto Sans CJK SC" || { echo "ERROR: fc-list missing Noto Sans CJK SC"; exit 1; }
+          fi
           echo "--- Inspect native container helpers & ssh-sk-helper ---"
           find ./rootfs/usr/libexec ./rootfs/usr/lib -maxdepth 3 \( -name netavark -o -name aardvark-dns -o -name ssh-sk-helper \) 2>/dev/null || true
           if [ -e ./rootfs/usr/libexec/ssh-sk-helper ]; then

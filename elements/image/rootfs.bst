@@ -84,6 +84,10 @@ build-depends:
   - deps/fastfetch.bst
   - deps/bind-utils.bst
   - deps/micro.bst
+  # Batch 3b: 原生字体与图标主题
+  - deps/google-noto-sans-cjk-sc-fonts.bst
+  - deps/papirus-icon-theme.bst
+  - deps/adwaita-icon-theme.bst
   - system/rootfs-config.bst
   - system/bootc-kernel-layout.bst
 
