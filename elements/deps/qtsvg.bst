@@ -2,6 +2,8 @@ kind: cmake
 
 build-depends:
   - junctions/freedesktop-sdk.bst:public-stacks/buildsystem-cmake.bst
+  - junctions/freedesktop-sdk.bst:components/mesa-headers.bst
+  - junctions/freedesktop-sdk.bst:components/pkg-config.bst
 
 depends:
   - deps/qtbase.bst
@@ -11,6 +13,18 @@ variables:
     -DCMAKE_BUILD_TYPE=Release
     -DQT_BUILD_TESTS=OFF
     -DQT_BUILD_EXAMPLES=OFF
+
+config:
+  install-commands:
+    (>):
+      - |
+        if ! find "%{install-root}" -name 'libQt6Svg.so.6' | grep -q .; then
+          echo "=== qtsvg missing libQt6Svg.so.6 ==="
+          grep -E "xmlstream" /usr/include/QtCore/qtcore-config.h /usr/include/qt6/QtCore/qtcore-config.h 2>/dev/null || true
+          grep -E "^(Qt6Gui|Qt6Widgets|WrapOpenGL|OpenGL|EGL)" _builddir/CMakeCache.txt 2>/dev/null | head -n 15 || true
+          exit 1
+        fi
+        test -e "%{install-root}/usr/lib/libQt6Svg.so.6" || { echo "=== unexpected libQt6Svg.so.6 path ==="; find "%{install-root}" -name 'libQt6Svg*'; exit 1; }
 
 public:
   bst:

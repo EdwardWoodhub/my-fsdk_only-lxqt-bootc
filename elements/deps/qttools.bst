@@ -25,6 +25,13 @@ variables:
     -DFEATURE_qev=OFF
     -DFEATURE_qdoc=OFF
 
+config:
+  install-commands:
+    (>):
+      - |
+        test -e "%{install-root}/usr/lib/cmake/Qt6LinguistTools/Qt6LinguistToolsConfig.cmake" || { echo "=== missing Qt6LinguistToolsConfig.cmake ==="; find "%{install-root}" -name '*Linguist*' -o -name 'lrelease*' | head -n 15; exit 1; }
+        find "%{install-root}" -name 'lrelease' | grep -q . || { echo "=== missing lrelease ==="; find "%{install-root}" -name '*Linguist*' -o -name 'lrelease*' | head -n 15; exit 1; }
+
 # 仅构建期工具（Qt6LinguistTools），整包归入 devel 域以便缓存同时排除出 layer0
 public:
   bst:
