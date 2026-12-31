@@ -292,21 +292,215 @@ jobs:
           fi
           rm -f ./rootfs/boot/vmlinux ./rootfs/boot/vmlinuz ./rootfs/boot/System.map
 
-          depmod -b ./rootfs "${KVER}"
-          mkdir -p /lib/modules
-          ln -sfn "$(pwd)/rootfs/usr/lib/modules/${KVER}" "/lib/modules/${KVER}"
-          printf '#!/bin/sh\n/usr/lib/ostree/ostree-prepare-root /sysroot\n' > /tmp/50-ostree-prepare-root.sh
-          chmod 0755 /tmp/50-ostree-prepare-root.sh
-          dracut --force --no-hostonly --omit "systemd systemd-initrd dracut-systemd" --add "ostree" \
-            --include "/tmp/50-ostree-prepare-root.sh" "/lib/dracut/hooks/pre-pivot/50-ostree-prepare-root.sh" \
-            --add-drivers "overlay virtio_blk virtio_pci virtio_scsi sd_mod ext4" \
-            --include "./rootfs/usr/lib/ostree/prepare-root.conf" "/usr/lib/ostree/prepare-root.conf" \
-            --kver "${KVER}" --kmoddir "./rootfs/usr/lib/modules/${KVER}" \
-            "./rootfs/usr/lib/modules/${KVER}/initramfs.img"
-          rm -f "/lib/modules/${KVER}"
+          # 先建立 FSDK 动态链接环境与 systemd RPATH，再在 chroot 内运行原生 depmod + dracut 113
+          mkdir -p ./rootfs/usr/bin ./rootfs/lib64 ./rootfs/etc/ld.so.conf.d ./rootfs/usr/etc/ld.so.conf.d ./rootfs/etc
+          rm -f ./rootfs/lib64/ld-linux-x86-64.so.2
+          REAL_LDSO=$(find -L ./rootfs/usr/lib -name 'ld-linux-x86-64.so.2' -type f 2>/dev/null | head -n 1)
+          test -n "$REAL_LDSO"
+          cp -L "$REAL_LDSO" ./rootfs/lib64/ld-linux-x86-64.so.2
+          chmod 0755 ./rootfs/lib64/ld-linux-x86-64.so.2
 
-          mkdir -p ./rootfs/usr/bin ./rootfs/lib64
-          rm -f ./rootfs/usr/bin/init ./rootfs/lib64/ld-linux-x86-64.so.2
+          for bin in ./rootfs/usr/lib/systemd/systemd ./rootfs/usr/lib/systemd/systemd-*; do
+            if [ -f "$bin" ] && [ ! -L "$bin" ] && head -c 4 "$bin" | grep -q $'\x7fELF'; then
+              patchelf --set-rpath "/usr/lib/x86_64-linux-gnu/systemd:/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib" "$bin" || true
+            fi
+          done
+
+          touch ./rootfs/etc/ld.so.conf
+          for d in /usr/lib /usr/lib64 /usr/local/lib /usr/local/lib64; do
+            grep -qxF "$d" ./rootfs/etc/ld.so.conf || echo "$d" >> ./rootfs/etc/ld.so.conf
+          done
+          grep -qxF "include /etc/ld.so.conf.d/*.conf" ./rootfs/etc/ld.so.conf || echo "include /etc/ld.so.conf.d/*.conf" >> ./rootfs/etc/ld.so.conf
+          mkdir -p ./rootfs/usr/etc
+          cp -a ./rootfs/etc/ld.so.conf ./rootfs/usr/etc/ld.so.conf
+          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/etc/ld.so.conf.d/00-fsdk.conf
+          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/usr/etc/ld.so.conf.d/00-fsdk.conf
+          ldconfig -r ./rootfs
+          cp -a ./rootfs/etc/ld.so.cache ./rootfs/usr/etc/ld.so.cache || true
+          [ -e ./rootfs/etc/os-release ] || ln -sf ../usr/lib/os-release ./rootfs/etc/os-release
+
+          echo "--- Pre-dracut ostree unit check (Layer 00 FSDK) ---"
+          find ./rootfs/usr ./rootfs/etc -iname "*ostree*.service" 2>/dev/null | sort || true
+          mkdir -p ./rootfs/usr/lib/systemd/system
+          if [ ! -f ./rootfs/usr/lib/systemd/system/ostree-prepare-root.service ]; then
+            echo "[NOTE] ostree-prepare-root.service missing in Layer 00 FSDK rootfs; installing from overlay/"
+            cp -a ./overlay/usr/lib/systemd/system/ostree-prepare-root.service ./rootfs/usr/lib/systemd/system/ostree-prepare-root.service
+          fi
+
+          mkdir -p ./rootfs/proc ./rootfs/sys ./rootfs/dev ./rootfs/run ./rootfs/tmp ./rootfs/var/tmp
+          chmod 1777 ./rootfs/tmp ./rootfs/var/tmp
+          cleanup_dracut_mounts() {
+            for m in run dev sys proc; do
+              umount "./rootfs/${m}" 2>/dev/null || true
+            done
+          }
+          trap cleanup_dracut_mounts EXIT
+          mount -t proc proc ./rootfs/proc
+          mount -t sysfs sysfs ./rootfs/sys
+          mount --bind /dev ./rootfs/dev
+          mount -t tmpfs tmpfs ./rootfs/run
+
+          for p_rel in /usr/bin/dracut-install /usr/lib/ostree/ostree-prepare-root /usr/lib/bootc/initramfs-setup /usr/lib/systemd/systemd; do
+            echo "[PRE-DRACUT LDD] ${p_rel}"
+            chroot ./rootfs /usr/bin/ldd "${p_rel}" > /tmp/pre-dracut-ldd.out 2>&1 || true
+            if grep -q "not found" /tmp/pre-dracut-ldd.out; then
+              echo "ERROR: unresolved shared libs in ${p_rel}"
+              cat /tmp/pre-dracut-ldd.out
+              exit 1
+            fi
+          done
+
+          chroot ./rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            depmod "${KVER}"
+
+          DRACUT_RC=0
+          chroot ./rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            dracut --force --no-hostonly \
+            --omit "crypt dm systemd-cryptsetup" \
+            --add "systemd systemd-initrd dracut-systemd ostree bootc" \
+            --add-drivers "vmw_pvscsi nvme erofs overlay" \
+            --kver "${KVER}" \
+            "/usr/lib/modules/${KVER}/initramfs.img" > /tmp/dracut.log 2>&1 || DRACUT_RC=$?
+          cat /tmp/dracut.log
+          if [ "$DRACUT_RC" -ne 0 ]; then
+            echo "ERROR: dracut exited with status ${DRACUT_RC}"
+            exit "$DRACUT_RC"
+          fi
+          if grep -qE "dracut-install: ERROR:|dracut\[E\]:" /tmp/dracut.log; then
+            echo "ERROR: dracut reported errors:"
+            grep -E "dracut-install: ERROR:|dracut\[E\]:" /tmp/dracut.log | head -n 30
+            exit 1
+          fi
+
+          echo "=== Batch 3 native initramfs verification (multi-segment CPIO) ==="
+          ls -lh "./rootfs/usr/lib/modules/${KVER}/initramfs.img"
+          INITRD_PATH="./rootfs/usr/lib/modules/${KVER}/initramfs.img" python3 - << 'INITRD_PY'
+          import os, subprocess
+
+          def parse_newc(buf):
+              pos = 0
+              n = len(buf)
+              entries = []
+              while pos + 110 <= n:
+                  if buf[pos:pos+6] not in (b"070701", b"070702"):
+                      break
+                  filesize = int(buf[pos+54:pos+62], 16)
+                  namesize = int(buf[pos+94:pos+102], 16)
+                  name_start = pos + 110
+                  name_end = name_start + namesize
+                  if name_end > n:
+                      break
+                  name = buf[name_start:name_end].rstrip(b"\x00").decode("utf-8", "replace")
+                  data_start = (name_end + 3) & ~3
+                  data_end = data_start + filesize
+                  if data_end > n:
+                      break
+                  if name == "TRAILER!!!":
+                      return entries, (data_end + 3) & ~3
+                  entries.append((name, buf[data_start:data_end]))
+                  pos = (data_end + 3) & ~3
+              return entries, pos
+
+          data = open(os.environ["INITRD_PATH"], "rb").read()
+          offset = 0
+          seg = 0
+          all_names = []
+          mods_bytes = b""
+          while offset < len(data):
+              while offset < len(data) and data[offset] == 0:
+                  offset += 1
+              if offset >= len(data):
+                  break
+              seg += 1
+              if data[offset:offset+6] in (b"070701", b"070702"):
+                  entries, next_off = parse_newc(data[offset:])
+                  print(f"segment {seg}: raw newc offset={offset} entries={len(entries)}")
+                  offset += next_off
+                  done = False
+              else:
+                  if data[offset:offset+4] == b"\x28\xb5\x2f\xfd":
+                      cmd = ["zstd", "-dc"]
+                  elif data[offset:offset+2] == b"\x1f\x8b":
+                      cmd = ["gzip", "-dc"]
+                  elif data[offset:offset+6] == b"\xfd7zXZ\x00":
+                      cmd = ["xz", "-dc"]
+                  else:
+                      raise SystemExit(f"ERROR: unknown initrd segment magic at {offset}: {data[offset:offset+8].hex()}")
+                  dec = subprocess.run(cmd, input=data[offset:], capture_output=True, check=True).stdout
+                  entries, _ = parse_newc(dec)
+                  print(f"segment {seg}: {' '.join(cmd)} offset={offset} entries={len(entries)}")
+                  done = True
+              for name, body in entries:
+                  all_names.append(name)
+                  if name in ("usr/lib/dracut/modules.txt", "lib/dracut/modules.txt"):
+                      mods_bytes = body
+              if done:
+                  break
+
+          with open("/tmp/initrd-files.txt", "w", encoding="utf-8") as f:
+              for name in all_names:
+                  f.write(f"  {name}\n")
+          with open("/tmp/initrd-mods.txt", "wb") as f:
+              f.write(mods_bytes)
+          print(f"total entries across {seg} segment(s): {len(all_names)}")
+          INITRD_PY
+
+          if [ -s /tmp/initrd-mods.txt ]; then
+            echo "--- dracut modules.txt ---"
+            cat /tmp/initrd-mods.txt
+            for mod in systemd systemd-initrd dracut-systemd ostree bootc; do
+              if ! grep -Eq "^${mod}[[:space:]]*$" /tmp/initrd-mods.txt; then
+                echo "ERROR: dracut module missing from modules.txt: ${mod}"
+                exit 1
+              fi
+            done
+          else
+            echo "[NOTE] modules.txt not found in initrd; relying on file-level module assertions below."
+          fi
+
+          for bad in "__w/" "opt/fedora-rt/"; do
+            if grep -q "${bad}" /tmp/initrd-files.txt; then
+              echo "ERROR: forbidden path leaked into initramfs (${bad}):"
+              grep "${bad}" /tmp/initrd-files.txt | head -n 10
+              exit 1
+            fi
+          done
+
+          for pat in \
+            '^[[:space:]]+usr/lib/systemd/systemd$' \
+            '^[[:space:]]+usr/lib/systemd/system/initrd\.target$' \
+            '^[[:space:]]+usr/bin/dracut-cmdline$' \
+            '^[[:space:]]+usr/bin/bash$' \
+            '^[[:space:]]+usr/bin/systemctl$' \
+            '^[[:space:]]+usr/lib/x86_64-linux-gnu/libc\.so\.6$' \
+            '^[[:space:]]+usr/lib/x86_64-linux-gnu/libaudit\.so\.1$' \
+            '^[[:space:]]+usr/lib/x86_64-linux-gnu/libgcc_s\.so\.1$' \
+            '^[[:space:]]+usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-257\.so$' \
+            '^[[:space:]]+usr/lib/ostree/ostree-prepare-root$' \
+            '^[[:space:]]+usr/lib/ostree/prepare-root\.conf$' \
+            'ostree-prepare-root\.service$' \
+            'bootc-root-setup\.service$' \
+            '^[[:space:]]+usr/lib/bootc/initramfs-setup$' \
+            'vmw_pvscsi\.ko$' \
+            'nvme\.ko$' \
+            'erofs\.ko$' \
+            'overlay\.ko$'; do
+            if ! grep -Eq "${pat}" /tmp/initrd-files.txt; then
+              echo "ERROR: expected entry missing from initramfs (pattern=${pat})"
+              exit 1
+            fi
+            echo "[INITRD OK] ${pat}"
+          done
+
+          umount ./rootfs/run
+          umount ./rootfs/dev
+          umount ./rootfs/sys
+          umount ./rootfs/proc
+          trap - EXIT
+          rm -rf ./rootfs/var/tmp/dracut.*
+
+          # 阶段 1 暂留 init_wrapper.c（dracut 之后执行，不污染 initramfs 内真正的 systemd）
+          rm -f ./rootfs/usr/bin/init
           if [ ! -f ./rootfs/usr/lib/systemd/systemd.real ]; then
             mv ./rootfs/usr/lib/systemd/systemd ./rootfs/usr/lib/systemd/systemd.real
           fi
@@ -330,21 +524,6 @@ jobs:
           gcc -static -O2 /tmp/init_wrapper.c -o ./rootfs/usr/lib/systemd/systemd
           chmod 0755 ./rootfs/usr/lib/systemd/systemd
           ln -sfn /usr/lib/systemd/systemd ./rootfs/usr/bin/init
-          REAL_LDSO=$(find -L ./rootfs/usr/lib -name 'ld-linux-x86-64.so.2' -type f 2>/dev/null | head -n 1)
-          test -n "$REAL_LDSO"
-          cp -L "$REAL_LDSO" ./rootfs/lib64/ld-linux-x86-64.so.2
-          chmod 0755 ./rootfs/lib64/ld-linux-x86-64.so.2
-
-          for bin in ./rootfs/usr/lib/systemd/systemd.real ./rootfs/usr/lib/systemd/systemd-*; do
-            if [ -f "$bin" ] && [ ! -L "$bin" ] && head -c 4 "$bin" | grep -q $'\x7fELF'; then
-              patchelf --set-rpath "/usr/lib/x86_64-linux-gnu/systemd:/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib" "$bin" || true
-            fi
-          done
-          mkdir -p ./rootfs/etc/ld.so.conf.d ./rootfs/usr/etc/ld.so.conf.d
-          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/etc/ld.so.conf.d/00-fsdk.conf
-          cp -a ./overlay/etc/ld.so.conf.d/00-fsdk.conf ./rootfs/usr/etc/ld.so.conf.d/00-fsdk.conf
-          ldconfig -r ./rootfs
-          cp -a ./rootfs/etc/ld.so.cache ./rootfs/usr/etc/ld.so.cache || true
           # Batch 2 预检：在 Layer 01 Fedora 覆盖前验证原生 FSDK 二进制依赖与版本
           echo "--- Batch 2 native FSDK check (pre-Fedora overlay) ---"
           for p_rel in /usr/bin/bootc /usr/bin/system-reinstall-bootc /usr/lib/bootc/initramfs-setup /usr/libexec/bootupd /usr/bin/bootupctl /usr/bin/bootupd /usr/bin/vmtoolsd /usr/sbin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
