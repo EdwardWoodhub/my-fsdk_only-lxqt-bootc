@@ -791,11 +791,17 @@ jobs:
             REL="${FOUND#./rootfs}"
             ! chroot ./rootfs /usr/bin/ldd "$REL" | grep -q 'not found' || { echo "ERROR: unresolved deps in $REL"; chroot ./rootfs /usr/bin/ldd "$REL"; exit 1; }
           done
-          for qtplat in libqwayland*.so libqxcb*.so; do
-            find ./rootfs/usr/lib -name "$qtplat" | grep -q . || { echo "ERROR: missing Qt6 platform plugin $qtplat"; exit 1; }
+          QT6_SEARCH_DIRS=""
+          for d in ./rootfs/usr/lib ./rootfs/usr/plugins; do [ -d "$d" ] && QT6_SEARCH_DIRS="$QT6_SEARCH_DIRS $d"; done
+          for qtplat in 'libqwayland*.so' 'libqxcb*.so'; do
+            FOUND_P=$(find $QT6_SEARCH_DIRS -name "$qtplat" | head -n 1)
+            [ -n "$FOUND_P" ] || { echo "ERROR: missing Qt6 plugin $qtplat in $QT6_SEARCH_DIRS"; exit 1; }
+            REL_P="${FOUND_P#./rootfs}"
+            ! chroot ./rootfs /usr/bin/ldd "$REL_P" | grep -q 'not found' || { echo "ERROR: unresolved deps in $REL_P"; chroot ./rootfs /usr/bin/ldd "$REL_P"; exit 1; }
+            echo "[NATIVE OK] Qt6 plugin $REL_P"
           done
           echo "[NATIVE OK] Qt6 6.12.1 core + svg + wayland/xcb plugins"
-          echo "[QT6 PLUGINS] $(find ./rootfs/usr/lib -path '*plugins/platforms/*' -o -path '*wayland-shell-integration/*' | sed 's|^./rootfs||' | sort | tr '\n' ' ')"
+          echo "[QT6 PLUGINS] $(find $QT6_SEARCH_DIRS \( -path '*plugins/platforms/*' -o -path '*wayland-shell-integration/*' -o -path '*wayland-graphics-integration-client/*' -o -path '*plugins/imageformats/*' -o -path '*plugins/iconengines/*' \) | sed 's|^./rootfs||' | sort | tr '\n' ' ')"
           echo "--- Inspect native container helpers & ssh-sk-helper ---"
           find ./rootfs/usr/libexec ./rootfs/usr/lib -maxdepth 3 \( -name netavark -o -name aardvark-dns -o -name ssh-sk-helper \) 2>/dev/null || true
           if [ -e ./rootfs/usr/libexec/ssh-sk-helper ]; then
