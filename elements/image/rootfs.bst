@@ -88,6 +88,10 @@ build-depends:
   - deps/google-noto-sans-cjk-sc-fonts.bst
   - deps/papirus-icon-theme.bst
   - deps/adwaita-icon-theme.bst
+  # Batch 3c-1: 原生 Qt6 6.12.1 精简核心（qttools 仅入 devel/缓存）
+  - deps/qtbase.bst
+  - deps/qtsvg.bst
+  - deps/qttools.bst
   - system/rootfs-config.bst
   - system/bootc-kernel-layout.bst
 
