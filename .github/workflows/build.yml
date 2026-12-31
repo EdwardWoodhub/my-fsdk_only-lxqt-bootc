@@ -1,6 +1,8 @@
 name: Build my-fsdk_only-lxqt-bootc OCI Image
 
 on:
+  schedule:
+    - cron: '33 19 * * *'
   push:
     branches: [ main ]
     paths-ignore:
