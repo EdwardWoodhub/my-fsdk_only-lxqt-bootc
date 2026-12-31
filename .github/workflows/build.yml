@@ -724,7 +724,7 @@ jobs:
           fi
           echo "--- Inspect Mesa GL/default layout ---"
           find ./rootfs/usr/lib/x86_64-linux-gnu/GL/default -maxdepth 4 2>/dev/null || echo "GL/default not found"
-          for b in /usr/bin/bootc /usr/bin/bootupctl /usr/bin/ostree /usr/lib/ostree/ostree-remount /usr/lib/ostree/ostree-prepare-root /usr/bin/mkcomposefs /usr/bin/composefs-info /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
+          for b in /usr/bin/bootc /usr/bin/bootupctl /usr/bin/ostree /usr/lib/ostree/ostree-remount /usr/lib/ostree/ostree-prepare-root /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
             LDD_OUT=$(chroot ./rootfs /usr/bin/ldd "$b" 2>&1) || { echo "ERROR: ldd failed for $b: $LDD_OUT"; exit 1; }
             if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
               echo "ERROR: unresolved shared libraries in $b"
@@ -732,6 +732,20 @@ jobs:
               exit 1
             fi
           done
+          # FSDK components/composefs.bst 将 %{bindir}/** 划入 devel 域；runtime 镜像改为直接校验 libcomposefs.so.1
+          LIBCOMP=$(find ./rootfs/usr/lib/x86_64-linux-gnu -maxdepth 1 \( -name 'libcomposefs.so.1' -o -name 'libcomposefs.so.1.*' \) | sort | head -n 1)
+          if [ -z "$LIBCOMP" ]; then
+            echo "ERROR: libcomposefs.so.1 missing from Layer 00 FSDK rootfs"
+            exit 1
+          fi
+          LIBCOMP_IN="/usr/lib/x86_64-linux-gnu/$(basename "$LIBCOMP")"
+          LDD_OUT=$(chroot ./rootfs /lib64/ld-linux-x86-64.so.2 --list "$LIBCOMP_IN" 2>&1) || { echo "ERROR: loader --list failed for $LIBCOMP_IN: $LDD_OUT"; exit 1; }
+          if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
+            echo "ERROR: unresolved shared libraries in $LIBCOMP_IN"
+            printf '%s\n' "$LDD_OUT"
+            exit 1
+          fi
+          echo "[NATIVE OK] $LIBCOMP_IN"
           for b in /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo; do
             chroot ./rootfs /opt/fedora-rt/lib64/ld-linux-x86-64.so.2 --list "$b" | grep -q "not found" && exit 1
           done
