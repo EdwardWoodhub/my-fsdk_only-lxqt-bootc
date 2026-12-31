@@ -8,6 +8,7 @@ build-depends:
   - junctions/freedesktop-sdk.bst:components/xorg-proto-xorgproto.bst
   - junctions/freedesktop-sdk.bst:components/xorg-proto-xcb.bst
   - junctions/freedesktop-sdk.bst:components/perl.bst
+  - junctions/freedesktop-sdk.bst:components/grep.bst
   - deps/lxqt2-build-tools.bst
   - deps/qttools.bst
 

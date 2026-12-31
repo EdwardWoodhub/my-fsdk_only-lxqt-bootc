@@ -10,6 +10,7 @@ build-depends:
 variables:
   cmake-local: >-
     -DCMAKE_BUILD_TYPE=Release
+    -DLXQT_ETC_XDG_DIR=/etc/xdg
 
 public:
   bst:
