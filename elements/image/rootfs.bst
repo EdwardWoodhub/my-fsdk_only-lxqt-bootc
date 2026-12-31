@@ -106,7 +106,7 @@ build-depends:
   - deps/lxqt-globalkeys.bst
   - deps/libfm-qt.bst
   - deps/qtermwidget.bst
-  # Batch 3d: 原生 LXQt 桌面应用（清零 fedora-packages.txt 运行时包）
+  # Batch 3d: 原生 LXQt 桌面应用（0 Fedora 运行时包）
   - deps/lxqt-panel.bst
   - deps/pcmanfm-qt.bst
   - deps/lxqt-notificationd.bst

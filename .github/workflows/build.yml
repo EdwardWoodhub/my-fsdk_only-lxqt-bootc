@@ -1,6 +1,8 @@
 name: Build my-fsdk_only-lxqt-bootc OCI Image
 
 on:
+  schedule:
+    - cron: '33 19 * * *'
   push:
     branches: [ main ]
     paths-ignore:
@@ -82,9 +84,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install BuildStream 2 & packages from fedora-packages.txt
+      - name: Install BuildStream 2 & CI host build packages
         run: |
-          PKGS=$(grep -vE '^\s*(#|$)' fedora-packages.txt | sed 's/^@build://' | tr '\n' ' ')
+          PKGS=$(grep -vE '^\s*(#|$)' ci-build-packages.txt | tr '\n' ' ')
           dnf install -y --setopt=install_weak_deps=False ${PKGS}
           ln -sf /usr/bin/buildbox-run-bubblewrap /usr/bin/buildbox-run
           python3 -m pip install --prefix=/usr --break-system-packages \
@@ -329,14 +331,14 @@ jobs:
               print(f"::warning::Cache prune skipped (HTTP {e.code}): {e.read().decode(errors='ignore')}")
           PY
 
-      - name: Free BuildStream caches before Fedora-RT & buildah
+      - name: Free BuildStream caches before glue layer & buildah
         run: |
           pkill -x buildbox-casd 2>/dev/null || true
           sleep 1
           rm -rf "${{ github.workspace }}/.bst-cache" "${{ github.workspace }}/.bst-self-cache" "${{ github.workspace }}/.bst-self-cache-out"
           df -h /
 
-      - name: Generate initramfs, Fedora-RT overlay & 3 layered tarballs
+      - name: Generate initramfs, glue layer & 3 layered tarballs
         run: |
 
           KVER=$(ls ./rootfs/usr/lib/modules | head -n 1)
@@ -609,17 +611,12 @@ jobs:
           python3 ./scripts/pack-layers.py snap /tmp/snaps/s0_fsdk.pkl
           python3 ./scripts/pack-layers.py diff /tmp/snaps/s_empty.pkl /tmp/snaps/s0_fsdk.pkl ./layer0-fsdk.tar
 
-          # === [Layer 01] 提取 fedora-packages.txt 软件包与 /opt/fedora-rt 隔离运行时 ===
+          # === [Layer 01] 构建胶水层（证书、EFI、桌面/图标/MIME 缓存与工具兜底） ===
           for tool in cpio zstd unzstd xz unxz gzip gunzip; do
             if [ -x "/usr/bin/${tool}" ] && [ ! -e "./rootfs/usr/bin/${tool}" ]; then
               cp -a "/usr/bin/${tool}" "./rootfs/usr/bin/${tool}"
             fi
           done
-          if grep -vE '^\s*(#|$|@build:)' ./fedora-packages.txt | grep -q .; then
-            python3 ./scripts/import-fedora-rt.py ./fedora-packages.txt
-          else
-            echo "No Fedora runtime packages left; skipping /opt/fedora-rt import."
-          fi
           if [ -f ./rootfs/etc/xdg/lxqt/panel.conf ]; then
             sed -i '\|^icon=/usr/share/icons/hicolor/scalable/places/start-here\.svg$|d' ./rootfs/etc/xdg/lxqt/panel.conf
           fi
@@ -652,8 +649,8 @@ jobs:
           if [ -d ./rootfs/usr/share/applications ] && command -v update-desktop-database >/dev/null 2>&1; then
             update-desktop-database ./rootfs/usr/share/applications || true
           fi
-          python3 ./scripts/pack-layers.py snap /tmp/snaps/s1_fedora.pkl
-          python3 ./scripts/pack-layers.py diff /tmp/snaps/s0_fsdk.pkl /tmp/snaps/s1_fedora.pkl ./layer1-fedora-rt.tar
+          python3 ./scripts/pack-layers.py snap /tmp/snaps/s1_glue.pkl
+          python3 ./scripts/pack-layers.py diff /tmp/snaps/s0_fsdk.pkl /tmp/snaps/s1_glue.pkl ./layer1-glue.tar
 
           # === [Layer 02] 合入 overlay/ 配置、用户/PAM 与 systemd 服务单元 ===
           cp -a ./overlay/. ./rootfs/
@@ -899,8 +896,8 @@ jobs:
 
           python3 ./scripts/pack-layers.py snap /tmp/snaps/s3_overlay.pkl
 
-          # 导出第 3 个增量层 tarball（移除原 Layer 02 后直接相对 s1_fedora 做 diff）
-          python3 ./scripts/pack-layers.py diff /tmp/snaps/s1_fedora.pkl /tmp/snaps/s3_overlay.pkl ./layer2-overlay.tar
+          # 导出第 3 个增量层 tarball（移除原 Layer 02 后直接相对 s1_glue 做 diff）
+          python3 ./scripts/pack-layers.py diff /tmp/snaps/s1_glue.pkl /tmp/snaps/s3_overlay.pkl ./layer2-overlay.tar
 
       - name: Commit 3-layer bootc OCI image & Push to GHCR
         env:
@@ -918,7 +915,7 @@ jobs:
           IMG_0=$(buildah commit "$CTR")
 
           CTR=$(buildah from "$IMG_0")
-          buildah add "$CTR" ./layer1-fedora-rt.tar /
+          buildah add "$CTR" ./layer1-glue.tar /
           IMG_1=$(buildah commit "$CTR")
 
           CTR=$(buildah from "$IMG_1")

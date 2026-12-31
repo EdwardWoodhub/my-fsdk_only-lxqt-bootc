@@ -1,0 +1,13 @@
+# CI 宿主机（Fedora 容器）构建工具包清单，由 .github/workflows/build.yml 通过 dnf 安装。
+# 与最终不可变镜像的运行时内容无关。
+
+buildstream buildstream-plugins buildbox buildbox-casd buildbox-fuse
+buildbox-run-bubblewrap bubblewrap fuse3 git
+meson ninja-build gcc gcc-c++ pkgconf-pkg-config cmake
+wayland-devel wayland-protocols-devel libdrm-devel mesa-libgbm-devel
+mesa-libEGL-devel mesa-libGLES-devel libinput-devel libxkbcommon-devel
+pixman-devel systemd-devel glib2-devel hwdata-devel
+libxcb-devel xcb-util-wm-devel xcb-util-renderutil-devel xcb-util-errors-devel
+xorg-x11-server-Xwayland-devel libseat-devel libdisplay-info-devel libliftoff-devel
+libxml2-devel pango-devel cairo-devel
+python3-pip python3-dulwich buildah skopeo ca-certificates patchelf openssh openssh-server openssh-clients
