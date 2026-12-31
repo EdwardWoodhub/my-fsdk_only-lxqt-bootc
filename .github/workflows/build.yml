@@ -25,6 +25,33 @@ jobs:
       packages: write
       actions: write
 
+    env:
+      SELF_CACHE_ELEMENTS: >-
+        deps/bootc.bst
+        deps/bootupd.bst
+        deps/open-vm-tools.bst
+        deps/wlroots.bst
+        deps/labwc.bst
+        deps/seatd.bst
+        deps/libdisplay-info.bst
+        deps/libsfdo.bst
+        deps/rpcsvc-proto.bst
+        deps/openssh-sshd.bst
+        deps/wlr-randr.bst
+        deps/tree.bst
+        deps/tmux.bst
+        deps/htop.bst
+        deps/psmisc.bst
+        deps/lsof.bst
+        deps/smartmontools.bst
+        deps/gdisk.bst
+        deps/fastfetch.bst
+        deps/libuv.bst
+        deps/bind-utils.bst
+        deps/micro.bst
+        system/rootfs-config.bst
+        system/bootc-kernel-layout.bst
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -119,27 +146,15 @@ jobs:
               push: false
               type: all
           YAML
-            echo "--- Pre-pull 11 self-built artifacts (incl. build-only deps) from restored self-cache ---"
-            bst -c /tmp/bst-pull-self.yaml --fetchers 4 artifact pull --deps none \
-              deps/bootc.bst \
-              deps/bootupd.bst \
-              deps/open-vm-tools.bst \
-              deps/wlroots.bst \
-              deps/labwc.bst \
-              deps/seatd.bst \
-              deps/libdisplay-info.bst \
-              deps/libsfdo.bst \
-              deps/rpcsvc-proto.bst \
-              deps/openssh-sshd.bst \
-              system/rootfs-config.bst \
-              system/bootc-kernel-layout.bst
+            echo "--- Pre-pull self-built artifacts (incl. build-only deps) from restored self-cache ---"
+            bst -c /tmp/bst-pull-self.yaml --fetchers 4 artifact pull --deps none ${SELF_CACHE_ELEMENTS}
           fi
 
           cleanup_in
           IN_PID=""
           [ -f /tmp/bst-in.log ] && cat /tmp/bst-in.log || true
 
-      - name: Push 11 self-built artifacts to clean output cache
+      - name: Push self-built artifacts to clean output cache
         if: steps.bst-restore.outputs.cache-hit != 'true'
         env:
           XDG_CACHE_HOME: ${{ github.workspace }}/.bst-cache
@@ -186,19 +201,7 @@ jobs:
               type: all
           YAML
 
-          bst -c /tmp/bst-push.yaml artifact push --deps none --ignore-project-artifact-remotes \
-            deps/bootc.bst \
-            deps/bootupd.bst \
-            deps/open-vm-tools.bst \
-            deps/wlroots.bst \
-            deps/labwc.bst \
-            deps/seatd.bst \
-            deps/libdisplay-info.bst \
-            deps/libsfdo.bst \
-            deps/rpcsvc-proto.bst \
-            deps/openssh-sshd.bst \
-            system/rootfs-config.bst \
-            system/bootc-kernel-layout.bst
+          bst -c /tmp/bst-push.yaml artifact push --deps none --ignore-project-artifact-remotes ${SELF_CACHE_ELEMENTS}
 
           cleanup_out
           OUT_PID=""
@@ -726,7 +729,7 @@ jobs:
           fi
           echo "--- Inspect Mesa GL/default layout ---"
           find ./rootfs/usr/lib/x86_64-linux-gnu/GL/default -maxdepth 4 2>/dev/null || echo "GL/default not found"
-          for b in /usr/bin/bootc /usr/bin/bootupctl /usr/bin/ostree /usr/lib/ostree/ostree-remount /usr/lib/ostree/ostree-prepare-root /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo /usr/bin/sshd /usr/bin/ssh /usr/libexec/sshd-session /usr/libexec/sshd-auth /usr/libexec/sftp-server /usr/libexec/ssh-sk-helper; do
+          for b in /usr/bin/bootc /usr/bin/bootupctl /usr/bin/ostree /usr/lib/ostree/ostree-remount /usr/lib/ostree/ostree-prepare-root /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo /usr/bin/sshd /usr/bin/ssh /usr/libexec/sshd-session /usr/libexec/sshd-auth /usr/libexec/sftp-server /usr/libexec/ssh-sk-helper /usr/bin/wlr-randr /usr/bin/tree /usr/bin/tmux /usr/bin/htop /usr/bin/killall /usr/bin/fuser /usr/bin/lsof /usr/bin/smartctl /usr/bin/gdisk /usr/bin/sgdisk /usr/bin/cgdisk /usr/bin/fastfetch /usr/bin/dig /usr/bin/nslookup /usr/bin/host; do
             LDD_OUT=$(chroot ./rootfs /usr/bin/ldd "$b" 2>&1) || { echo "ERROR: ldd failed for $b: $LDD_OUT"; exit 1; }
             if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
               echo "ERROR: unresolved shared libraries in $b"
@@ -748,6 +751,9 @@ jobs:
             exit 1
           fi
           echo "[NATIVE OK] $LIBCOMP_IN"
+          test -x ./rootfs/usr/bin/micro || { echo "ERROR: /usr/bin/micro missing or not executable"; exit 1; }
+          MICRO_VER=$(chroot ./rootfs /usr/bin/micro -version < /dev/null 2>&1) || { echo "ERROR: micro -version failed: $MICRO_VER"; exit 1; }
+          echo "[NATIVE OK] micro: $(printf '%s\n' "$MICRO_VER" | head -n 1)"
           echo "--- Inspect native container helpers & ssh-sk-helper ---"
           find ./rootfs/usr/libexec ./rootfs/usr/lib -maxdepth 3 \( -name netavark -o -name aardvark-dns -o -name ssh-sk-helper \) 2>/dev/null || true
           if [ -e ./rootfs/usr/libexec/ssh-sk-helper ]; then

@@ -25,18 +25,6 @@ google-noto-sans-cjk-sc-fonts
 adwaita-icon-theme
 lxqt-themes
 lximage-qt
-wlr-randr
 papirus-icon-theme
-fastfetch
 
 # 常用 CLI 工具（文本/编辑/文件/网络/系统/磁盘）
-micro
-tree
-wget
-bind-utils
-psmisc
-htop
-lsof
-tmux
-gdisk
-smartmontools
