@@ -55,6 +55,19 @@ jobs:
         deps/qtbase.bst
         deps/qtsvg.bst
         deps/qttools.bst
+        deps/plasma-wayland-protocols.bst
+        deps/lxqt2-build-tools.bst
+        deps/lxqt-menu-data.bst
+        deps/lxqt-themes.bst
+        deps/kwindowsystem.bst
+        deps/layer-shell-qt.bst
+        deps/libqtxdg.bst
+        deps/qtxdg-tools.bst
+        deps/libdbusmenu-lxqt.bst
+        deps/liblxqt.bst
+        deps/lxqt-globalkeys.bst
+        deps/libfm-qt.bst
+        deps/qtermwidget.bst
         system/rootfs-config.bst
         system/bootc-kernel-layout.bst
 
@@ -802,6 +815,31 @@ jobs:
           done
           echo "[NATIVE OK] Qt6 6.12.1 core + svg + wayland/xcb plugins"
           echo "[QT6 PLUGINS] $(find $QT6_SEARCH_DIRS \( -path '*plugins/platforms/*' -o -path '*wayland-shell-integration/*' -o -path '*wayland-graphics-integration-client/*' -o -path '*plugins/imageformats/*' -o -path '*plugins/iconengines/*' \) | sed 's|^./rootfs||' | sort | tr '\n' ' ')"
+          for pat in \
+            'libKF6WindowSystem.so.*' \
+            'libLayerShellQtInterface.so.*' \
+            'libQt6Xdg.so.*' \
+            'libQt6XdgIconLoader.so.*' \
+            'libdbusmenu-lxqt.so.*' \
+            'liblxqt.so.*' \
+            'liblxqt-globalkeys.so.*' \
+            'libfm-qt6.so.*' \
+            'libqtermwidget*.so.*'; do
+            FOUND_L=$(find ./rootfs/usr/lib -maxdepth 2 -name "$pat" | head -n 1)
+            [ -n "$FOUND_L" ] || { echo "ERROR: missing $pat"; exit 1; }
+            REL_L="${FOUND_L#./rootfs}"
+            ! chroot ./rootfs /usr/bin/ldd "$REL_L" | grep -q 'not found' || { echo "ERROR: unresolved deps in $REL_L"; chroot ./rootfs /usr/bin/ldd "$REL_L"; exit 1; }
+            echo "[NATIVE OK] $REL_L"
+          done
+          for p in ./rootfs/usr/plugins/wayland-shell-integration/liblayer-shell.so ./rootfs/usr/plugins/iconengines/*XdgIcon*.so; do
+            test -e "$p" || { echo "ERROR: missing Batch 3c-2 plugin $p"; exit 1; }
+            REL_P="${p#./rootfs}"
+            ! chroot ./rootfs /usr/bin/ldd "$REL_P" | grep -q 'not found' || { echo "ERROR: unresolved deps in $REL_P"; chroot ./rootfs /usr/bin/ldd "$REL_P"; exit 1; }
+            echo "[NATIVE OK] plugin $REL_P"
+          done
+          test -d ./rootfs/usr/share/lxqt/themes || { echo "ERROR: missing /usr/share/lxqt/themes"; exit 1; }
+          test -x ./rootfs/usr/bin/qtxdg-mat || { echo "ERROR: missing /usr/bin/qtxdg-mat"; exit 1; }
+          echo "[NATIVE OK] Batch 3c-2 foundations + lxqt-themes"
           echo "--- Inspect native container helpers & ssh-sk-helper ---"
           find ./rootfs/usr/libexec ./rootfs/usr/lib -maxdepth 3 \( -name netavark -o -name aardvark-dns -o -name ssh-sk-helper \) 2>/dev/null || true
           if [ -e ./rootfs/usr/libexec/ssh-sk-helper ]; then

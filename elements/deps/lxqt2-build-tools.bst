@@ -1,0 +1,20 @@
+kind: cmake
+
+build-depends:
+  - junctions/freedesktop-sdk.bst:public-stacks/buildsystem-cmake.bst
+  - junctions/freedesktop-sdk.bst:components/perl.bst
+
+variables:
+  cmake-local: >-
+    -DCMAKE_BUILD_TYPE=Release
+
+public:
+  bst:
+    split-rules:
+      devel:
+        - '/**'
+
+sources:
+  - kind: git_repo
+    url: https://github.com/lxqt/lxqt-build-tools.git
+    ref: ca90f9b0c5eedc3ab89d4031811dff833392bf3b
