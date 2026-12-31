@@ -9,7 +9,7 @@ depends:
 
 variables:
   command-subdir: smartmontools
-  autogen: ./autogen.sh
+  autogen: AUTOMAKE=automake ACLOCAL=aclocal ./autogen.sh
   conf-local: >-
     --with-systemdsystemunitdir=/usr/lib/systemd/system
 

@@ -2,6 +2,7 @@ kind: autotools
 
 build-depends:
   - junctions/freedesktop-sdk.bst:public-stacks/buildsystem-autotools.bst
+  - junctions/freedesktop-sdk.bst:components/groff.bst
 
 depends:
   - junctions/freedesktop-sdk.bst:public-stacks/runtime-minimal.bst
