@@ -21,7 +21,6 @@ lxqt-notificationd
 qterminal
 lxqt-qtplugin
 lxqt-session
-lxqt-themes
 lximage-qt
 
 # 常用 CLI 工具（文本/编辑/文件/网络/系统/磁盘）

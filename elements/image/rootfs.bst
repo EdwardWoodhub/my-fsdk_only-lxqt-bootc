@@ -92,6 +92,20 @@ build-depends:
   - deps/qtbase.bst
   - deps/qtsvg.bst
   - deps/qttools.bst
+  # Batch 3c-2: 原生 KF6 / LayerShellQt / LXQt 地基库与 lxqt-themes
+  - deps/plasma-wayland-protocols.bst
+  - deps/lxqt2-build-tools.bst
+  - deps/lxqt-menu-data.bst
+  - deps/lxqt-themes.bst
+  - deps/kwindowsystem.bst
+  - deps/layer-shell-qt.bst
+  - deps/libqtxdg.bst
+  - deps/qtxdg-tools.bst
+  - deps/libdbusmenu-lxqt.bst
+  - deps/liblxqt.bst
+  - deps/lxqt-globalkeys.bst
+  - deps/libfm-qt.bst
+  - deps/qtermwidget.bst
   - system/rootfs-config.bst
   - system/bootc-kernel-layout.bst
 
