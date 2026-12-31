@@ -499,31 +499,16 @@ jobs:
           trap - EXIT
           rm -rf ./rootfs/var/tmp/dracut.*
 
-          # 阶段 1 暂留 init_wrapper.c（dracut 之后执行，不污染 initramfs 内真正的 systemd）
+          # Stage 2.1: 退役 init_wrapper.c，直接使用 FSDK 原生 systemd 作为 PID 1
           rm -f ./rootfs/usr/bin/init
-          if [ ! -f ./rootfs/usr/lib/systemd/systemd.real ]; then
-            mv ./rootfs/usr/lib/systemd/systemd ./rootfs/usr/lib/systemd/systemd.real
-          fi
-          cat << 'TRAMPOLINE' > /tmp/init_wrapper.c
-          #include <unistd.h>
-          #include <string.h>
-          int main(int argc, char **argv) {
-              const char *real = "/usr/lib/systemd/systemd.real";
-              char *clean_env[] = { "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", NULL };
-              if (argc > 1 && strcmp(argv[1], "--system") != 0 && strcmp(argv[1], "--switched-root") != 0) {
-                  argv[0] = (char *)real;
-                  execve(real, argv, clean_env);
-                  return 1;
-              }
-              char *sys_argv[] = { "/usr/lib/systemd/systemd", "--system", NULL };
-              execve(real, sys_argv, clean_env);
-              return 1;
-          }
-          TRAMPOLINE
-          sed -i 's/^          //' /tmp/init_wrapper.c
-          gcc -static -O2 /tmp/init_wrapper.c -o ./rootfs/usr/lib/systemd/systemd
-          chmod 0755 ./rootfs/usr/lib/systemd/systemd
           ln -sfn /usr/lib/systemd/systemd ./rootfs/usr/bin/init
+          test -x ./rootfs/usr/lib/systemd/systemd
+          chroot ./rootfs /usr/bin/ldd /usr/lib/systemd/systemd > /tmp/systemd-ldd.out 2>&1 || true
+          if grep -q "not found" /tmp/systemd-ldd.out; then
+            echo "ERROR: unresolved shared libs in native /usr/lib/systemd/systemd"
+            cat /tmp/systemd-ldd.out
+            exit 1
+          fi
           # Batch 2 预检：在 Layer 01 Fedora 覆盖前验证原生 FSDK 二进制依赖与版本
           echo "--- Batch 2 native FSDK check (pre-Fedora overlay) ---"
           for p_rel in /usr/bin/bootc /usr/bin/system-reinstall-bootc /usr/lib/bootc/initramfs-setup /usr/libexec/bootupd /usr/bin/bootupctl /usr/bin/bootupd /usr/bin/vmtoolsd /usr/sbin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
