@@ -24,7 +24,7 @@ jobs:
             # 1. 验证核心二进制与 dynamic linker 完整
             test -x /usr/sbin/sshd
             test -x /usr/bin/ssh-keygen
-            test -x /usr/libexec/openssh/sftp-server
+            test -x /usr/libexec/sftp-server
             /usr/sbin/sshd -V 2>&1 | grep -i OpenSSH
 
             # 2. 验证配置文件与 systemd 自启配置就位
