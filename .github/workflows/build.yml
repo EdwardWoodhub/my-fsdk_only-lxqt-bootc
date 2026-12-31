@@ -754,7 +754,8 @@ jobs:
             chroot ./rootfs /usr/bin/ldd /usr/libexec/ssh-sk-helper || true
           fi
           mount -t proc proc ./rootfs/proc
-          trap 'umount ./rootfs/proc 2>/dev/null || true' EXIT
+          trap 'umount ./rootfs/dev/null 2>/dev/null || true; rm -f ./rootfs/dev/null 2>/dev/null || true; umount ./rootfs/proc 2>/dev/null || true' EXIT
+          mkdir -p ./rootfs/dev && touch ./rootfs/dev/null && mount --bind /dev/null ./rootfs/dev/null
           chroot ./rootfs /usr/bin/bootc --version
           chroot ./rootfs /usr/bin/podman --version
           ls -ld ./rootfs/usr/sbin ./rootfs/usr/bin/sshd ./rootfs/usr/sbin/sshd || true
@@ -769,6 +770,7 @@ jobs:
           fi
           chroot ./rootfs /usr/bin/bootupctl --version
           chroot ./rootfs /usr/bin/env -i /usr/lib/systemd/systemd --version
+          umount ./rootfs/dev/null && rm -f ./rootfs/dev/null
           umount ./rootfs/proc
           trap - EXIT
 
