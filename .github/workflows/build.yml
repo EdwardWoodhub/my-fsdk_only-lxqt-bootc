@@ -52,6 +52,9 @@ jobs:
         deps/google-noto-sans-cjk-sc-fonts.bst
         deps/papirus-icon-theme.bst
         deps/adwaita-icon-theme.bst
+        deps/qtbase.bst
+        deps/qtsvg.bst
+        deps/qttools.bst
         system/rootfs-config.bst
         system/bootc-kernel-layout.bst
 
@@ -773,6 +776,26 @@ jobs:
           if [ -x ./rootfs/usr/bin/fc-list ]; then
             chroot ./rootfs /usr/bin/fc-list : family | grep -qi "Noto Sans CJK SC" && echo "[NATIVE OK] fc-list sees Noto Sans CJK SC" || { echo "ERROR: fc-list missing Noto Sans CJK SC"; exit 1; }
           fi
+          for qtlib in \
+            libQt6Core.so.6 \
+            libQt6Gui.so.6 \
+            libQt6Widgets.so.6 \
+            libQt6DBus.so.6 \
+            libQt6Network.so.6 \
+            libQt6PrintSupport.so.6 \
+            libQt6WaylandClient.so.6 \
+            libQt6Svg.so.6 \
+            libQt6SvgWidgets.so.6; do
+            FOUND=$(find ./rootfs/usr/lib -maxdepth 2 -name "$qtlib" | head -n 1)
+            [ -n "$FOUND" ] || { echo "ERROR: missing $qtlib"; exit 1; }
+            REL="${FOUND#./rootfs}"
+            ! chroot ./rootfs /usr/bin/ldd "$REL" | grep -q 'not found' || { echo "ERROR: unresolved deps in $REL"; chroot ./rootfs /usr/bin/ldd "$REL"; exit 1; }
+          done
+          for qtplat in libqwayland*.so libqxcb*.so; do
+            find ./rootfs/usr/lib -name "$qtplat" | grep -q . || { echo "ERROR: missing Qt6 platform plugin $qtplat"; exit 1; }
+          done
+          echo "[NATIVE OK] Qt6 6.12.1 core + svg + wayland/xcb plugins"
+          echo "[QT6 PLUGINS] $(find ./rootfs/usr/lib -path '*plugins/platforms/*' -o -path '*wayland-shell-integration/*' | sed 's|^./rootfs||' | sort | tr '\n' ' ')"
           echo "--- Inspect native container helpers & ssh-sk-helper ---"
           find ./rootfs/usr/libexec ./rootfs/usr/lib -maxdepth 3 \( -name netavark -o -name aardvark-dns -o -name ssh-sk-helper \) 2>/dev/null || true
           if [ -e ./rootfs/usr/libexec/ssh-sk-helper ]; then
