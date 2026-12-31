@@ -13,6 +13,7 @@ depends:
   - junctions/freedesktop-sdk.bst:components/libidn2.bst
 
 variables:
+  sbindir: "%{bindir}"
   autogen: autoreconf -fi
   conf-local: >-
     --libdir=/usr/lib/x86_64-linux-gnu

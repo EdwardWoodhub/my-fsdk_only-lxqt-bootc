@@ -8,6 +8,7 @@ depends:
   - junctions/freedesktop-sdk.bst:components/systemd-libs.bst
 
 variables:
+  sbindir: "%{bindir}"
   command-subdir: smartmontools
   autogen: AUTOMAKE=automake ACLOCAL=aclocal ./autogen.sh
   conf-local: >-
