@@ -143,3 +143,19 @@ jobs:
 
           echo "=== Last 100 lines of QEMU serial console ==="
           tail -n 100 /tmp/qemu-serial.log
+
+          echo "=== Verify QEMU boot health ==="
+          if [ ! -s /tmp/qemu-serial.log ]; then
+            echo "ERROR: /tmp/qemu-serial.log is empty"
+            exit 1
+          fi
+          if grep -qaE "Kernel panic - not syncing|Attempted to kill init|error while loading shared libraries:" /tmp/qemu-serial.log; then
+            echo "ERROR: Fatal boot error detected in QEMU serial console"
+            grep -naE "Kernel panic - not syncing|Attempted to kill init|error while loading shared libraries:" /tmp/qemu-serial.log | head -n 20
+            exit 1
+          fi
+          if ! grep -qaE "fsdk-lxqt-bootc.*#|root@fsdk-lxqt-bootc|fsdk-lxqt-bootc login:" /tmp/qemu-serial.log; then
+            echo "ERROR: Boot did not reach login/shell prompt within 240s"
+            exit 1
+          fi
+          echo "[QEMU OK] Boot reached prompt without fatal panic or missing shared library errors"
