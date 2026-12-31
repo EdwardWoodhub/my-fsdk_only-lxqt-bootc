@@ -38,70 +38,181 @@ jobs:
             buildstream-plugins-community packaging pyroaring tomlkit requests ruamel.yaml
           command -v zstd >/dev/null 2>&1 || dnf install -y --setopt=install_weak_deps=False zstd
 
-      - name: Restore BuildStream cache
+      - name: Restore BuildStream self-built cache
         id: bst-restore
         uses: actions/cache/restore@v4
         with:
           path: |
-            .bst-cache/buildstream/artifacts
-            .bst-cache/buildstream/cas
-            .bst-cache/buildstream/sources
-          key: bst-f44-x64-${{ hashFiles('project.conf', 'elements/**') }}
+            .bst-self-cache/actioncache
+            .bst-self-cache/assets
+            .bst-self-cache/cas
+          key: bst-self-f44-x64-${{ hashFiles('project.conf', 'elements/**') }}
           restore-keys: |
-            bst-f44-x64-
+            bst-self-f44-x64-
 
-      - name: Build & checkout base rootfs (BuildStream)
+      - name: Build & checkout base rootfs (BuildStream + B1 self cache)
         env:
           XDG_CACHE_HOME: ${{ github.workspace }}/.bst-cache
         run: |
           mkdir -p "$XDG_CACHE_HOME" /tmp/snaps
           python3 ./scripts/pack-layers.py snap /tmp/snaps/s_empty.pkl
 
-          # === [Layer 00] 构建 Freedesktop SDK 核心底座、内核 initramfs 与静态 init 跳板 ===
-          bst --fetchers 8 build image/rootfs.bst
-          rm -rf ./rootfs && bst artifact checkout image/rootfs.bst --directory ./rootfs
-          pkill -x buildbox-casd 2>/dev/null || true
-          sleep 1
-          echo "=== BuildStream cache layout & disk usage ==="
-          ls -la .bst-cache/buildstream || true
-          du -sh .bst-cache/buildstream/* 2>/dev/null || true
-          df -h /
+          IN_PID=""
+          cleanup_in() {
+            if [ -n "$IN_PID" ] && kill -0 "$IN_PID" 2>/dev/null; then
+              kill -TERM "$IN_PID" 2>/dev/null || true
+              wait "$IN_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_in EXIT
 
-      - name: Check BuildStream cache size gate
+          cat > /tmp/bst-build.yaml << 'YAML'
+          cache:
+            cache-buildtrees: never
+          YAML
+
+          if [ -d .bst-self-cache/cas ] && [ -d .bst-self-cache/assets ]; then
+            echo "=== Starting read-only local artifact server (.bst-self-cache) ==="
+            rm -f /tmp/bst-in.port /tmp/bst-in.log
+            python3 ./scripts/bst-local-server.py --repo .bst-self-cache --ready-file /tmp/bst-in.port >/tmp/bst-in.log 2>&1 &
+            IN_PID=$!
+            i=0
+            while [ ! -s /tmp/bst-in.port ] && [ "$i" -lt 150 ]; do
+              if ! kill -0 "$IN_PID" 2>/dev/null; then
+                echo "ERROR: read-only bst-local-server exited early"
+                cat /tmp/bst-in.log || true
+                exit 1
+              fi
+              i=$((i + 1))
+              sleep 0.1
+            done
+            if [ ! -s /tmp/bst-in.port ]; then
+              echo "ERROR: timed out waiting for read-only bst-local-server"
+              cat /tmp/bst-in.log || true
+              exit 1
+            fi
+            IN_PORT=$(cat /tmp/bst-in.port)
+            cat >> /tmp/bst-build.yaml << YAML
+          artifacts:
+            override-project-caches: false
+            servers:
+            - url: http://127.0.0.1:${IN_PORT}
+              push: false
+              type: all
+          YAML
+          else
+            echo "[NOTE] No restored self-cache found; building directly with FSDK upstream remotes."
+          fi
+
+          # === [Layer 00] 构建 Freedesktop SDK 核心底座、内核 initramfs 与静态 init 跳板 ===
+          bst -c /tmp/bst-build.yaml --fetchers 8 build image/rootfs.bst
+          rm -rf ./rootfs && bst -c /tmp/bst-build.yaml artifact checkout image/rootfs.bst --directory ./rootfs
+
+          cleanup_in
+          IN_PID=""
+          [ -f /tmp/bst-in.log ] && cat /tmp/bst-in.log || true
+
+      - name: Push 11 self-built artifacts to clean output cache
+        if: steps.bst-restore.outputs.cache-hit != 'true'
+        env:
+          XDG_CACHE_HOME: ${{ github.workspace }}/.bst-cache
+        run: |
+          rm -rf .bst-self-cache-out /tmp/bst-out.port /tmp/bst-out.log
+          mkdir -p .bst-self-cache-out
+
+          OUT_PID=""
+          cleanup_out() {
+            if [ -n "$OUT_PID" ] && kill -0 "$OUT_PID" 2>/dev/null; then
+              kill -TERM "$OUT_PID" 2>/dev/null || true
+              wait "$OUT_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_out EXIT
+
+          python3 ./scripts/bst-local-server.py --repo .bst-self-cache-out --enable-push --ready-file /tmp/bst-out.port >/tmp/bst-out.log 2>&1 &
+          OUT_PID=$!
+          i=0
+          while [ ! -s /tmp/bst-out.port ] && [ "$i" -lt 150 ]; do
+            if ! kill -0 "$OUT_PID" 2>/dev/null; then
+              echo "ERROR: push bst-local-server exited early"
+              cat /tmp/bst-out.log || true
+              exit 1
+            fi
+            i=$((i + 1))
+            sleep 0.1
+          done
+          if [ ! -s /tmp/bst-out.port ]; then
+            echo "ERROR: timed out waiting for push bst-local-server"
+            cat /tmp/bst-out.log || true
+            exit 1
+          fi
+          OUT_PORT=$(cat /tmp/bst-out.port)
+
+          cat > /tmp/bst-push.yaml << YAML
+          cache:
+            cache-buildtrees: never
+          artifacts:
+            override-project-caches: true
+            servers:
+            - url: http://127.0.0.1:${OUT_PORT}
+              push: true
+              type: all
+          YAML
+
+          bst -c /tmp/bst-push.yaml artifact push --deps none --ignore-project-artifact-remotes \
+            deps/bootc.bst \
+            deps/bootupd.bst \
+            deps/open-vm-tools.bst \
+            deps/wlroots.bst \
+            deps/labwc.bst \
+            deps/seatd.bst \
+            deps/libdisplay-info.bst \
+            deps/libsfdo.bst \
+            deps/rpcsvc-proto.bst \
+            system/rootfs-config.bst \
+            system/bootc-kernel-layout.bst
+
+          cleanup_out
+          OUT_PID=""
+          cat /tmp/bst-out.log || true
+          rm -rf .bst-self-cache-out/logs
+          rm -rf .bst-self-cache
+          mv .bst-self-cache-out .bst-self-cache
+          echo "=== Self-built cache layout & size ==="
+          du -sh .bst-self-cache/* 2>/dev/null || true
+
+      - name: Check self-cache size gate
         id: bst-size
         if: steps.bst-restore.outputs.cache-hit != 'true'
         run: |
-          rm -rf .bst-cache/buildstream/logs .bst-cache/buildstream/tmp .bst-cache/buildstream/build
-          EXISTING=()
-          for d in .bst-cache/buildstream/artifacts .bst-cache/buildstream/cas .bst-cache/buildstream/sources; do
-            [ -d "$d" ] && EXISTING+=("$d")
-          done
           TOTAL_MB=0
-          if [ "${#EXISTING[@]}" -gt 0 ]; then
-            TOTAL_MB=$(du -sm "${EXISTING[@]}" | awk '{s+=$1} END {print s+0}')
-          fi
+          for d in .bst-self-cache/actioncache .bst-self-cache/assets .bst-self-cache/cas; do
+            if [ -d "$d" ]; then
+              M=$(du -sm "$d" | awk '{print $1}')
+              TOTAL_MB=$((TOTAL_MB + M))
+            fi
+          done
           FREE_MB=$(df -Pm / | awk 'NR==2 {print $4}')
-          echo "uncompressed_mb=${TOTAL_MB} free_mb=${FREE_MB}"
-          # 未压缩上限先设 8192 MB，且至少保留 2048 MB 供 tar.zst 临时打包；首跑后按实际压缩体积调整
-          if [ "$TOTAL_MB" -gt 0 ] && [ "$TOTAL_MB" -le 8192 ] && [ "$FREE_MB" -ge 2048 ]; then
+          echo "self_uncompressed_mb=${TOTAL_MB} free_mb=${FREE_MB}"
+          if [ "$TOTAL_MB" -gt 0 ] && [ "$TOTAL_MB" -le 4096 ] && [ "$FREE_MB" -ge 2048 ]; then
             echo "allow_save=true" >> "$GITHUB_OUTPUT"
           else
             echo "allow_save=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Skip saving BuildStream cache (uncompressed=${TOTAL_MB}MB, free=${FREE_MB}MB)"
+            echo "::warning::Skip saving self-cache (uncompressed=${TOTAL_MB}MB, free=${FREE_MB}MB)"
           fi
 
-      - name: Save BuildStream cache
+      - name: Save BuildStream self-built cache
         id: bst-save
         if: steps.bst-restore.outputs.cache-hit != 'true' && steps.bst-size.outputs.allow_save == 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            .bst-cache/buildstream/artifacts
-            .bst-cache/buildstream/cas
-            .bst-cache/buildstream/sources
+            .bst-self-cache/actioncache
+            .bst-self-cache/assets
+            .bst-self-cache/cas
           key: ${{ steps.bst-restore.outputs.cache-primary-key }}
 
-      - name: Prune older BuildStream caches (stay under 10GB quota)
+      - name: Prune older BuildStream self-caches (stay under 10GB quota)
         if: steps.bst-save.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -128,7 +239,7 @@ jobs:
               with urllib.request.urlopen(req) as resp:
                   caches = json.load(resp).get("actions_caches", [])
 
-              bst = [c for c in caches if c.get("key", "").startswith("bst-f44-x64-")]
+              bst = [c for c in caches if c.get("key", "").startswith("bst-self-f44-x64-")]
               bst.sort(key=lambda c: c.get("created_at", ""), reverse=True)
 
               keep_ids = set()
@@ -156,14 +267,16 @@ jobs:
                           reclaimed += c.get("size_in_bytes", 0)
 
               total_now = sum(c.get("size_in_bytes", 0) for c in caches) - reclaimed
-              print(f"Kept {len(keep_ids)} bst caches; estimated repo cache usage: {total_now / (1024**3):.2f} GB / 10 GB")
+              print(f"Kept {len(keep_ids)} self-caches; estimated repo cache usage: {total_now / (1024**3):.2f} GB / 10 GB")
           except urllib.error.HTTPError as e:
               print(f"::warning::Cache prune skipped (HTTP {e.code}): {e.read().decode(errors='ignore')}")
           PY
 
-      - name: Free .bst-cache disk space before Fedora-RT & buildah
+      - name: Free BuildStream caches before Fedora-RT & buildah
         run: |
-          rm -rf "${{ github.workspace }}/.bst-cache"
+          pkill -x buildbox-casd 2>/dev/null || true
+          sleep 1
+          rm -rf "${{ github.workspace }}/.bst-cache" "${{ github.workspace }}/.bst-self-cache" "${{ github.workspace }}/.bst-self-cache-out"
           df -h /
 
       - name: Generate initramfs, Fedora-RT overlay & 3 layered tarballs
