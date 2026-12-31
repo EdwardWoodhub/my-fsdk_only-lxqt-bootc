@@ -12,6 +12,8 @@ config:
   build-commands:
     (<):
       - sed -i 's|<ncursesw/ncurses.h>|<ncurses.h>|' gptcurses.cc
+      - sed -i 's|^CGDISK_LDLIBS=-lncursesw|CGDISK_LDLIBS=-lncursesw -ltinfow|' Makefile
+      - grep -q '^CGDISK_LDLIBS=-lncursesw -ltinfow' Makefile
   install-commands:
     - install -Dm755 gdisk "%{install-root}%{bindir}/gdisk"
     - install -Dm755 cgdisk "%{install-root}%{bindir}/cgdisk"
