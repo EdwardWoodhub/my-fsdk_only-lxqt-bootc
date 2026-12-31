@@ -130,6 +130,7 @@ jobs:
               deps/libdisplay-info.bst \
               deps/libsfdo.bst \
               deps/rpcsvc-proto.bst \
+              deps/openssh-sshd.bst \
               system/rootfs-config.bst \
               system/bootc-kernel-layout.bst
           fi
@@ -195,6 +196,7 @@ jobs:
             deps/libdisplay-info.bst \
             deps/libsfdo.bst \
             deps/rpcsvc-proto.bst \
+            deps/openssh-sshd.bst \
             system/rootfs-config.bst \
             system/bootc-kernel-layout.bst
 
@@ -724,7 +726,7 @@ jobs:
           fi
           echo "--- Inspect Mesa GL/default layout ---"
           find ./rootfs/usr/lib/x86_64-linux-gnu/GL/default -maxdepth 4 2>/dev/null || echo "GL/default not found"
-          for b in /usr/bin/bootc /usr/bin/bootupctl /usr/bin/ostree /usr/lib/ostree/ostree-remount /usr/lib/ostree/ostree-prepare-root /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse; do
+          for b in /usr/bin/bootc /usr/bin/bootupctl /usr/bin/ostree /usr/lib/ostree/ostree-remount /usr/lib/ostree/ostree-prepare-root /usr/bin/vmtoolsd /usr/bin/vmware-toolbox-cmd /usr/bin/vmhgfs-fuse /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo /usr/bin/sshd /usr/bin/ssh /usr/libexec/sshd-session /usr/libexec/sshd-auth /usr/libexec/sftp-server /usr/libexec/ssh-sk-helper; do
             LDD_OUT=$(chroot ./rootfs /usr/bin/ldd "$b" 2>&1) || { echo "ERROR: ldd failed for $b: $LDD_OUT"; exit 1; }
             if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
               echo "ERROR: unresolved shared libraries in $b"
@@ -746,15 +748,29 @@ jobs:
             exit 1
           fi
           echo "[NATIVE OK] $LIBCOMP_IN"
-          for b in /usr/bin/podman /usr/bin/crun /usr/bin/conmon /usr/bin/skopeo; do
-            chroot ./rootfs /opt/fedora-rt/lib64/ld-linux-x86-64.so.2 --list "$b" | grep -q "not found" && exit 1
-          done
+          echo "--- Inspect native container helpers & ssh-sk-helper ---"
+          find ./rootfs/usr/libexec ./rootfs/usr/lib -maxdepth 3 \( -name netavark -o -name aardvark-dns -o -name ssh-sk-helper \) 2>/dev/null || true
+          if [ -e ./rootfs/usr/libexec/ssh-sk-helper ]; then
+            chroot ./rootfs /usr/bin/ldd /usr/libexec/ssh-sk-helper || true
+          fi
           mount -t proc proc ./rootfs/proc
-          trap 'umount ./rootfs/proc 2>/dev/null || true' EXIT
+          trap 'umount ./rootfs/dev/null 2>/dev/null || true; rm -f ./rootfs/dev/null 2>/dev/null || true; umount ./rootfs/proc 2>/dev/null || true' EXIT
+          mkdir -p ./rootfs/dev && touch ./rootfs/dev/null && mount --bind /dev/null ./rootfs/dev/null
           chroot ./rootfs /usr/bin/bootc --version
           chroot ./rootfs /usr/bin/podman --version
+          ls -ld ./rootfs/usr/sbin ./rootfs/usr/bin/sshd ./rootfs/usr/sbin/sshd || true
+          set +e
+          SSHD_V=$(chroot ./rootfs /usr/sbin/sshd -V 2>&1)
+          SSHD_RC=$?
+          set -e
+          echo "sshd -V (rc=${SSHD_RC}): ${SSHD_V}"
+          if ! printf '%s\n' "$SSHD_V" | grep -qi OpenSSH; then
+            echo "ERROR: sshd -V did not report OpenSSH (rc=${SSHD_RC})"
+            exit 1
+          fi
           chroot ./rootfs /usr/bin/bootupctl --version
           chroot ./rootfs /usr/bin/env -i /usr/lib/systemd/systemd --version
+          umount ./rootfs/dev/null && rm -f ./rootfs/dev/null
           umount ./rootfs/proc
           trap - EXIT
 

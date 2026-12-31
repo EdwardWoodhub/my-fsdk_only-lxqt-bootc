@@ -24,6 +24,8 @@ build-depends:
   - junctions/freedesktop-sdk.bst:components/kmod.bst
   - junctions/freedesktop-sdk.bst:components/ca-certificates.bst
   - junctions/freedesktop-sdk.bst:components/openssh.bst
+  - junctions/freedesktop-sdk.bst:components/libfido2.bst
+  - deps/openssh-sshd.bst
   # 字体、图标与桌面数据库工具
   - junctions/freedesktop-sdk.bst:components/desktop-file-utils.bst
   - junctions/freedesktop-sdk.bst:components/fontconfig.bst
