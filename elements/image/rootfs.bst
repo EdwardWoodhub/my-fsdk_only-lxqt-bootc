@@ -72,6 +72,18 @@ build-depends:
   - deps/bootc.bst
   - deps/bootupd.bst
   - deps/open-vm-tools.bst
+    # Batch 3a: 原生 CLI 与 Wayland 工具
+  - deps/wlr-randr.bst
+  - deps/tree.bst
+  - deps/tmux.bst
+  - deps/htop.bst
+  - deps/psmisc.bst
+  - deps/lsof.bst
+  - deps/smartmontools.bst
+  - deps/gdisk.bst
+  - deps/fastfetch.bst
+  - deps/bind-utils.bst
+  - deps/micro.bst
   - system/rootfs-config.bst
   - system/bootc-kernel-layout.bst
 
