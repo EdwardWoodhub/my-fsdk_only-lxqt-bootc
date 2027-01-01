@@ -43,7 +43,9 @@ jobs:
             rm -rf /var/empty
             mkdir -p /run/sshd /etc/ssh /var/empty && chown root:root /var/empty && chmod 0755 /var/empty
             grep -q "^sshd:" /etc/passwd || echo "sshd:x:74:74:Privilege-separated SSH:/usr/share/empty.sshd:/sbin/nologin" >> /etc/passwd
-            /usr/bin/ssh-keygen -A
+            [ -f /etc/ssh/ssh_host_rsa_key ] || /usr/bin/ssh-keygen -t rsa -f /etc/ssh/ssh_host_rsa_key -N ""
+            [ -f /etc/ssh/ssh_host_ecdsa_key ] || /usr/bin/ssh-keygen -t ecdsa -f /etc/ssh/ssh_host_ecdsa_key -N ""
+            [ -f /etc/ssh/ssh_host_ed25519_key ] || /usr/bin/ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N ""
             test -f /etc/ssh/ssh_host_rsa_key
             test -f /etc/ssh/ssh_host_ecdsa_key
             test -f /etc/ssh/ssh_host_ed25519_key
