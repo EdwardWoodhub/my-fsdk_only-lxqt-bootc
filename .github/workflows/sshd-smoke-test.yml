@@ -35,13 +35,18 @@ jobs:
             test -f /usr/lib/sysusers.d/sshd.conf
             test -f /usr/lib/tmpfiles.d/sshd.conf
             test -d /usr/share/empty.sshd
+            test ! -e /etc/systemd/system/sshd.service.d/keygen.conf
+            ! grep -qE "(^|[^\$])[\$](t|[{]t[}])" /etc/systemd/system/sshd.service
+            grep -qE "^d /var/empty 0755 root root" /usr/lib/tmpfiles.d/sshd.conf
 
-            # 3. 模拟开机前环境准备（创建隔离目录、用户、主机密钥）
-            mkdir -p /run/sshd /etc/ssh
+            # 3. 模拟从旧 /var 升级（先清空 /var/empty）并直接按 sshd.service 逻辑准备环境
+            rm -rf /var/empty
+            mkdir -p /run/sshd /etc/ssh /var/empty && chown root:root /var/empty && chmod 0755 /var/empty
             grep -q "^sshd:" /etc/passwd || echo "sshd:x:74:74:Privilege-separated SSH:/usr/share/empty.sshd:/sbin/nologin" >> /etc/passwd
-            for t in rsa ecdsa ed25519; do
-              [ -f /etc/ssh/ssh_host_${t}_key ] || ssh-keygen -t "$t" -f /etc/ssh/ssh_host_${t}_key -N ""
-            done
+            /usr/bin/ssh-keygen -A
+            test -f /etc/ssh/ssh_host_rsa_key
+            test -f /etc/ssh/ssh_host_ecdsa_key
+            test -f /etc/ssh/ssh_host_ed25519_key
 
             # 4. 校验 sshd 完整配置语法
             /usr/sbin/sshd -t -f /etc/ssh/sshd_config
